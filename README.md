@@ -44,16 +44,21 @@ not a shipped port.
 
 ## Status
 
-Environment is **not yet able to build UWP** — the MSVC and C++/UWP components are
-missing from the installed Build Tools.
+Environment **can now build UWP**. Provisioned 2026-09-08: MSVC v145
+(`cl.exe` 19.51.36256), Windows SDK 10.0.26100.0, the C++/UWP component, and the
+UWP MSBuild targets were added to the existing Build Tools 2026 instance. Verified
+by compiling *and linking* an `/APPCONTAINER` binary with `/ZW`, against the Store
+CRT and `WindowsApp.lib`, with `VirtualAllocFromApp` resolving. Full diff, the
+component-ID corrections, and the smoke test in
+[docs/environment.md](docs/environment.md).
 
 Licensing is **resolved**. Build Tools carries no organization-size or revenue
 restriction, but is a supplement requiring a Visual Studio license. Community
 supplies that: its enterprise restriction explicitly preserves an unlimited-seat
 carve-out for applications released under OSI-approved open-source licenses, and
-everything in this workspace is GPL-3.0 by standing policy. The remaining obstacle
-is administrator rights, not licensing. Verbatim quotes and the reasoning in
-[docs/environment.md](docs/environment.md).
+everything in this workspace is GPL-3.0 by standing policy.
+
+Next: Spike 1 (SDL3 hello world), then Spike 2 (Rust).
 
 ## License
 

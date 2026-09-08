@@ -5,3 +5,4 @@ certs/
 build/
 AppPackages/
 .env
+.baseline/

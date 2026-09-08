@@ -3,13 +3,17 @@
 Audit of the corporate workstation, the exact gap to a working UWP build, and the
 licensing constraint that gates provisioning.
 
-Audited 2026-09-08.
+Audited 2026-09-08. **Provisioned 2026-09-08** — the UWP gap described below is
+closed; see [Provisioning, as executed](#provisioning-as-executed).
 
 ## What is present
 
 | Component | State |
 | --- | --- |
-| Visual Studio Build Tools 2026 | Installed, `18.9.12120.119`, at `C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools` |
+| Visual Studio Build Tools 2026 | Installed, `18.9.2`, at `C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools` |
+| MSVC toolset | `14.51.36231`, `cl.exe` 19.51.36256 — x64, ARM64, ARM64EC |
+| Windows SDK | `10.0.26100.0` (`10.1.26100.8249`), desktop and Store variants |
+| UWP MSBuild targets | `MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\`, `MSBuild\Microsoft\WindowsXaml\` |
 | MSBuild | `MSBuild\Current\Bin\MSBuild.exe` — present and functional |
 | .NET SDK | 8.0.424, 9.0.317, 10.0.303 |
 | Rust | rustup 1.29.1, rustc 1.98.1; toolchains `stable-x86_64-pc-windows-gnu` (default) and `stable-x86_64-pc-windows-msvc` |
@@ -18,9 +22,13 @@ Audited 2026-09-08.
 | Package managers | scoop (~90 apps, no admin), winget 1.29.290, Chocolatey, `gsudo` |
 | Hardware | AMD64, 22 cores, C: 147 GB free, D: 36 GB free |
 
-## What is missing
+## What was missing, before provisioning
 
-The Build Tools installation is **MSBuild-only**. The instance state file at
+Kept for the record: this was the state at audit time, and it is the baseline the
+post-install diff is taken against. Copies of the three instance state files as
+they were then live in `.baseline/` (gitignored).
+
+The Build Tools installation was **MSBuild-only**. The instance state file at
 `C:\ProgramData\Microsoft\VisualStudio\Packages\_Instances\1cc6e02c\state.json`
 lists exactly four selected packages:
 
@@ -369,7 +377,8 @@ purpose.
 4. **Personal desktop** for local iteration, which already has a working SDK
    installation and the cleanest licensing position of the three machines.
 
-Record the outcome of step 1 here when known.
+**Outcome: step 1 was taken, 2026-09-08, and it worked.** Details in
+[Provisioning, as executed](#provisioning-as-executed).
 
 Note that C# work needs none of this — see *Where C# actually comes from* above. The
 provisioning request is about UWP support, the Windows SDK, and MSVC.
@@ -392,56 +401,166 @@ It solves the *technical* obstacle and worsens the *legal* one. Since avoiding
 legal exposure was the entire motivation, it fails on its own terms and is not
 pursued.
 
-## Provisioning plan
+## Provisioning, as executed
 
-Contingent on the licensing question resolving favourably. Requires
-administrator rights once; `gsudo` is available.
-
-Add to the existing Build Tools 18 instance rather than installing a second
-product:
+Run 2026-09-08, elevated, via `scripts/provision-uwp.cmd`. It modifies the
+existing instance in place rather than installing a second product, so no new
+top-level product is registered.
 
 ```
-vs_BuildTools.exe --productId Microsoft.VisualStudio.Product.BuildTools ^
-  --channelId VisualStudio.18.Release ^
-  --add Microsoft.VisualStudio.Workload.VCTools ^
-  --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 ^
+vs_installer.exe modify ^
+  --installPath "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools" ^
+  --add Microsoft.VisualStudio.Workload.UniversalBuildTools ^
   --add Microsoft.VisualStudio.ComponentGroup.UWP.VC.BuildTools ^
-  --add Microsoft.VisualStudio.Component.Windows10SDK.19041 ^
+  --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 ^
   --add Microsoft.VisualStudio.Component.Windows11SDK.26100 ^
-  --includeRecommended --passive --norestart
+  --passive ^
+  --norestart
 ```
 
 Component rationale:
 
-- `Workload.VCTools` — the C++ build tools workload, MSBuild plus C++ core.
-- `Component.VC.Tools.x86.x64` — the MSVC x64 compiler itself. This exact ID also
-  happens to be what `x-files-uwp\XFiles\Native\build-native.ps1` probes for via
-  `vswhere`, so installing it makes that script self-configure.
-- `ComponentGroup.UWP.VC.BuildTools` — **the critical piece.** C++ Universal
-  Windows Platform tools. Everything else is useless for UWP without it.
-- `Windows10SDK.19041` — matches the SDK version pinned by the reference ports
-  (`CMAKE_SYSTEM_VERSION 10.0.19041.0` in `sm64ex-uwp` and
-  `Starfox64Recomp-uwp`) and by `x-files-uwp`'s `TargetPlatformVersion`.
-- `Windows11SDK.26100` — current SDK, supplies up-to-date `makeappx`/`signtool`.
+- `Workload.UniversalBuildTools` — the UWP build tools workload. This, not
+  `Workload.VCTools`, is what carries the UWP MSBuild targets, and it is what makes
+  **managed** UWP possible as well as native.
+- `ComponentGroup.UWP.VC.BuildTools` — C++ Universal Windows Platform tools:
+  `vccorlib.lib`, the `/ZW` extensions, `platform.winmd`, the Store CRT.
+- `Component.VC.Tools.x86.x64` — the MSVC x64 compiler. This exact ID is also what
+  `x-files-uwp\XFiles\Native\build-native.ps1` probes for via `vswhere`, so
+  installing it makes that script self-configure. It brings `vcvars*.bat`, so
+  `VC.CoreBuildTools` need not be listed separately.
+- `Windows11SDK.26100` — the SDK. Supplies `makeappx`/`signtool`/`makepri` and both
+  the desktop and Store header/lib sets.
 
-Component IDs above are documented for the VS 2022 moniker; Microsoft's docs
-currently serve 2022 content for the 2026 view. Verify each ID is accepted by the
-VS 18 installer and adjust against the channel manifest at
-`https://aka.ms/vs/18/stable/channel` if any is rejected.
+`--includeRecommended` was deliberately omitted to keep the footprint small; the
+only recommendation for `UniversalBuildTools` is `Windows11SDK.26100`, which is
+added explicitly.
 
-### Verification after provisioning
+### Component ID corrections
 
-```bash
-# Compiler exists and reports a version
-"$BT/VC/Auxiliary/Build/vcvars64.bat" && cl.exe
+Every ID was checked against the local catalog before running anything on a
+monitored machine, at
+`C:\ProgramData\Microsoft\VisualStudio\Packages\_Instances\1cc6e02c\catalog.json`.
+Two earlier assumptions were wrong:
 
-# UWP support present — these must exist
-ls "$BT/VC/Tools/MSVC"/*/lib/x64/vccorlib.lib
-ls "$BT/MSBuild/Microsoft/VisualStudio/v18.0/AppxPackage/"
+- **`Microsoft.VisualStudio.Component.Windows10SDK.19041` does not exist in the
+  18.x channel.** The available SDK components are generic `Windows10SDK` plus
+  `Windows11SDK.22621`, `.26100`, `.28000`. An unknown ID passed to `--add` is
+  **silently ignored** — no error, no warning — so this would have looked like a
+  successful install with the SDK quietly absent.
+- Docs served under the VS 2022 moniker were being read for the 2026 view. Trust
+  the local `catalog.json` over the docs.
 
-# Packaging tools on PATH after vcvars
-where makeappx.exe signtool.exe makepri.exe
+The `CMAKE_SYSTEM_VERSION 10.0.19041.0` pins in the reference ports are therefore
+not reproducible here as an SDK choice. 19041 remains usable as a
+`WindowsTargetPlatformMinVersion`, which is the value that actually matters for
+console compatibility; the SDK you build *with* is 26100.
+
+### Toolset version: v145, not v143
+
+The 18.x channel ships MSVC **v145** (`14.51.36231`). The reference ports'
+`.vcxproj` files specify `PlatformToolset=v143`. `ComponentGroup.UWP.VC.v143.BuildTools`
+exists in the catalog and was deliberately **not** installed, to keep the footprint
+minimal. Add it only when a concrete project refuses to retarget.
+
+### What actually landed
+
+Diff of `state.json` `selectedPackages` against `.baseline/state.json` — 5 packages
+before, 20 after, none removed:
+
 ```
++ Microsoft.VisualStudio.Workload.UniversalBuildTools
++ Microsoft.VisualStudio.ComponentGroup.UWP.BuildTools
++ Microsoft.VisualStudio.ComponentGroup.UWP.VC.BuildTools
++ Microsoft.VisualStudio.Component.VC.Tools.x86.x64
++ Microsoft.VisualStudio.Component.VC.Tools.ARM64
++ Microsoft.VisualStudio.Component.VC.Tools.ARM64EC
++ Microsoft.VisualStudio.Component.UWP.VC.ARM64
++ Microsoft.VisualStudio.Component.UWP.VC.ARM64EC
++ Microsoft.VisualStudio.Component.Windows11SDK.26100
++ Microsoft.VisualStudio.Component.NuGet.BuildTools
++ Microsoft.Component.NetFX.Native
++ Microsoft.Net.Component.4.7.2.SDK
++ Microsoft.Net.Component.4.8.SDK
++ Microsoft.NetCore.Component.Runtime.10.0
++ Microsoft.NetCore.Component.SDK
+```
+
+Four of the four requested IDs were accepted. The eleven extras are forced
+dependencies of the workload — the ARM64/ARM64EC toolsets are `Required`
+dependencies of `UWP.VC.BuildTools` and cannot be declined, and `NetFX.Native`
+plus the .NET SDK components come from `ComponentGroup.UWP.BuildTools` (the
+managed side of the workload). That is more disk than strictly needed for a C++
+spike, but ARM64 is not useless: the Series X is x64, yet an ARM64 target is what
+would be needed for any future Windows-on-ARM work.
+
+Verified on disk:
+
+| Check | Result |
+| --- | --- |
+| `VC\Tools\MSVC\14.51.36231\bin\Hostx64\x64\cl.exe` | present, `Version 19.51.36256 for x64` |
+| `lib\x64\vccorlib.lib`, `vccorlibd.lib` | present |
+| `lib\x64\store\` CRT | present — `msvcrt`, `vcruntime`, `vccorlib`, `concrt`, debug variants |
+| `lib\x86\store\references\platform.winmd` | present |
+| `Windows Kits\10\Include\10.0.26100.0`, `Lib`, `UnionMetadata` | present |
+| `makeappx.exe` / `signtool.exe` / `makepri.exe` | present, `bin\10.0.26100.0\{x86,x64,arm64}\` |
+| `MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\Microsoft.AppxPackage.Targets` | present |
+| `MSBuild\Microsoft\WindowsXaml\` | present |
+| `cppwinrt.exe` | **absent** — see below |
+
+### Smoke test: compile and link an appcontainer binary
+
+Beyond file existence, the toolchain was exercised end to end. `vcvarsall.bat x64
+store 10.0.26100.0` initialises cleanly (`VCToolsVersion=14.51.36231`,
+`WindowsSDKVersion=10.0.26100.0`), and this translation unit compiles with `/ZW`
+and links:
+
+```cpp
+#include <windows.h>
+
+ref class Dummy sealed { public: Dummy() {} };
+
+int main() {
+    Platform::String^ s = L"hello uwp";
+    (void)s;
+    void* p = VirtualAllocFromApp(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    (void)p;
+    return 0;
+}
+```
+
+```
+cl  /nologo /EHsc /ZW /std:c++17 /c t.cpp
+link /nologo /OUT:t.exe /APPCONTAINER /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup ^
+     t.obj WindowsApp.lib vccorlib.lib
+```
+
+Both exit 0. The only diagnostic is `warning C4447: 'main' signature found without
+threading model`, which is expected for a `/ZW` `main` that is not a real UWP entry
+point. This proves four things at once: C++/CX ref-class syntax works, the Store
+CRT resolves, `WindowsApp.lib` (the UWP API surface) links, and
+`VirtualAllocFromApp` — the W^X workaround the emulator dossiers depend on — is
+declared and importable.
+
+### Remaining gap: C++/WinRT
+
+`cppwinrt.exe` and the `Microsoft.VisualStudio.Component.VC.CppWinRT` component are
+not installed. Nothing in the two spikes needs it: SDL3 does not, and the Rust
+spike's C++ shell can use C++/CX. If C++/WinRT projections become necessary, the
+`Microsoft.Windows.CppWinRT` NuGet package supplies the generator per-project
+without touching the installation. Prefer that route — it keeps the machine's
+installed footprint unchanged.
+
+### Inventory footprint
+
+The Add/Remove Programs entry remains **`Visual Studio Build Tools 2026`**, now
+`18.9.2`. No `Visual Studio Community` entry was created — the product name the SAM
+notices matched on is absent. The SDK does register its own MSI family, as
+predicted: roughly forty `Windows SDK *` / `Universal CRT *` / `Windows App
+Certification Kit *` entries plus `Visual C++ Library CRT Appx Package`, all
+`10.1.26100.8249` or `14.51.36244`. That is the SDK's normal behaviour and matches
+the `Windows SDK AddOn` entry that has sat on this machine since 2026-05-18 without
+triggering anything.
 
 ## Environment split
 
@@ -450,7 +569,7 @@ split is worth preserving because it isolates the licensing-sensitive step.
 
 | Machine | Role |
 | --- | --- |
-| Corporate workstation | Authoring, .NET/Avalonia, Rust with the `gnu` toolchain, research, docs. All permissively licensed. |
+| Corporate workstation | Authoring, .NET/Avalonia, research, docs — and, since 2026-09-08, MSVC/UWP compilation locally. |
 | GitHub Actions | MSVC/UWP compilation and appx packaging. Runner images ship Visual Studio licensed by Microsoft/GitHub for use on the runner — the sanctioned path, no local install, no admin. `x-files-uwp\.github\workflows\ci.yml` already does exactly this. |
 | Personal desktop | Deploy and test against the Series X, where an SDK setup already works. |
 
@@ -461,8 +580,9 @@ requires the MSVC linker, so it follows the same routing.
 ## Rust-specific environment gaps
 
 - The **default toolchain is `x86_64-pc-windows-gnu`**. UWP targets require MSVC.
-  The `stable-x86_64-pc-windows-msvc` toolchain is installed but currently has no
-  linker to call.
+  The `stable-x86_64-pc-windows-msvc` toolchain is installed and, since
+  provisioning, now has `link.exe` to call. Either switch the default or use
+  `+stable-x86_64-pc-windows-msvc` per invocation.
 - `rustup target list | grep uwp` returns **nothing**. The UWP targets are Tier 3
   and ship no precompiled `std`, so they cannot be added with `rustup target add`.
   See [rust-uwp.md](rust-uwp.md) for what this actually requires.

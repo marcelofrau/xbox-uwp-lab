@@ -10,10 +10,17 @@ the entire reason for the ordering.
 
 ## Prerequisites
 
-- Administrator rights obtained to install the missing components. Licensing itself
-  is settled — see [environment.md](../environment.md).
-- MSVC + `ComponentGroup.UWP.VC.BuildTools` + Windows SDK installed and verified.
+- **Done** — MSVC v145, `ComponentGroup.UWP.VC.BuildTools`, and Windows SDK
+  10.0.26100.0 installed and verified 2026-09-08, including an `/APPCONTAINER` link
+  smoke test. Licensing settled. See [environment.md](../environment.md).
 - Series X in Dev Mode, IP known, Device Portal reachable on port 11443.
+
+Note before building: `SDL-UWP.vcxproj` will specify `PlatformToolset=v143` and
+likely `WindowsTargetPlatformVersion=10.0.19041.0`. Only v145 and SDK 26100 are
+installed here. Retarget the project (or pass
+`/p:PlatformToolset=v145 /p:WindowsTargetPlatformVersion=10.0.26100.0`) rather than
+installing the v143 toolset, and keep `WindowsTargetPlatformMinVersion` low so the
+console still accepts the package.
 
 ## Starting point
 
