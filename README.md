@@ -47,10 +47,14 @@ not a shipped port.
 Environment is **not yet able to build UWP** — the MSVC and C++/UWP components are
 missing from the installed Build Tools.
 
-Licensing is **resolved, conditionally**. Build Tools carries no organization-size
-or revenue restriction, but is a supplement requiring a Visual Studio license.
-Community supplies that: its enterprise restriction explicitly preserves an
-unlimited-seat carve-out for applications released under OSI-approved open-source
-licenses, which is what this work is. The condition is that the projects stay open
-source. Remaining obstacle is administrator rights, not licensing. Verbatim quotes
-and the reasoning in [docs/environment.md](docs/environment.md).
+Licensing is **resolved**. Build Tools carries no organization-size or revenue
+restriction, but is a supplement requiring a Visual Studio license. Community
+supplies that: its enterprise restriction explicitly preserves an unlimited-seat
+carve-out for applications released under OSI-approved open-source licenses, and
+everything in this workspace is GPL-3.0 by standing policy. The remaining obstacle
+is administrator rights, not licensing. Verbatim quotes and the reasoning in
+[docs/environment.md](docs/environment.md).
+
+## License
+
+GPL-3.0. See [LICENSE](LICENSE).

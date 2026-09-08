@@ -60,11 +60,11 @@ This is a corporate machine, so the licensing basis for the compiler matters mor
 than the mechanics of installing it. Both relevant license documents have been
 located and read; this section records them and the conclusion.
 
-**Summary: local builds are licensed, conditionally.** Build Tools is a supplement
-requiring a Visual Studio license. Community supplies that, because its
-enterprise restriction carves out applications released under OSI-approved
-open-source licenses — which is what this work is. The condition is that the
-projects stay open source.
+**Summary: local builds are licensed.** Build Tools is a supplement requiring a
+Visual Studio license. Community supplies that, because its enterprise restriction
+carves out applications released under OSI-approved open-source licenses — which,
+by standing policy, everything here is. What remains is administrator rights on a
+managed device, which is machine policy rather than licensing.
 
 ### Where the actual terms are
 
@@ -187,11 +187,22 @@ explicitly preserves the Section 2(c) list, including the OSI clause.
 
 ### What this means for this machine
 
-**Community is licensed here, conditionally.** The condition is that what gets built
-is released under an OSI-approved open-source license. As of 2026-09-08 that holds:
-`x-files-uwp` and `xb-homebrew-vault` both carry a GPL `LICENSE` file and are public
-on GitHub, and GPL is OSI-approved. The Xbox port work is also not the employer's
-software, so the "your applications" scoping does not reach it either.
+**Community is licensed here.** The condition is that what gets built is released
+under an OSI-approved open-source license, and that is satisfied as a standing
+policy rather than case by case:
+
+> Every project in this workspace is open source. The default license is
+> **GPL-3.0**, deviating only where an upstream project's own license makes GPL-3.0
+> impossible — and in that case still to another OSI-approved license. Nothing is
+> closed-sourced. Stated by the maintainer, 2026-09-08.
+
+Verified as of 2026-09-08: `x-files-uwp` and `xb-homebrew-vault` both carry
+GNU GPL **Version 3** `LICENSE` files and are public on GitHub; this repository
+carries the same. GPL-3.0 is OSI-approved, so Section 2(c)(i) applies.
+
+The Xbox port work is also not the employer's software, so the "your applications"
+scoping in the enterprise restriction does not reach it either. Two independent
+reasons, then, rather than one.
 
 Community then satisfies Build Tools clause (a), and the compiler is licensed for
 ordinary development — not merely for the narrow (d) case of compiling third-party
@@ -199,8 +210,10 @@ dependencies.
 
 **Where this stops being true:**
 
-- **Closed-sourcing any of it.** Dropping the OSI license on a project moves it out
-  of Section 2(c)(i) and back under the enterprise restriction.
+- **Closed-sourcing any of it** would move a project out of Section 2(c)(i) and back
+  under the enterprise restriction. Ruled out by the policy above, so recorded for
+  completeness rather than as a live risk. It does mean the licensing basis and the
+  open-source commitment are linked: revisiting one requires revisiting the other.
 - **Anything belonging to the employer.** That is "your applications" in the
   restriction's sense, and Community is not permitted for it. Employer work needs
   Professional or Enterprise.
