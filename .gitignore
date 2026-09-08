@@ -1,0 +1,7 @@
+# Local scratch
+certs/
+*.pfx
+*.cer
+build/
+AppPackages/
+.env
