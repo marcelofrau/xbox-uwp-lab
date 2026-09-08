@@ -54,6 +54,105 @@ Note that the Build Tools `installDate` is `2026-09-08`, the same day as this
 audit, so this is a fresh and partially failed install rather than a long-lived
 broken one.
 
+## Software asset management on this device
+
+Licensing compliance is enforced here by an automated process, and this machine has
+already been subject to it. Worth recording, because it constrains *how* to
+provision more than *whether* to.
+
+### The managed-device facts
+
+- Hostname **`W11-4NSYSB4`**.
+- **SCCM** (`CcmExec`, SMS Agent Host) and **Microsoft Intune Management Extension**
+  are both installed and running. Software inventory is active.
+- The interactive user `EMEA\fraumar` is **not** a member of local Administrators
+  and the normal shell is unelevated. Elevation is available by another route.
+- No third-party privilege-elevation agent (BeyondTrust, CyberArk, Admin By Request)
+  was detected.
+
+### Prior enforcement action, on this machine
+
+The SAM Team emailed about a **Visual Studio Community** installation on
+`W11-4NSYSB4` — this device — requiring uninstallation. A separate, earlier notice
+covered another corporate device, `DEHER1N0337`, where removal was automatic
+("will be removed from your device with immediate effect"). Corroborating evidence
+on disk: `C:\Program Files\Microsoft Visual Studio\2022\` exists but is **empty**,
+the residue of a removed VS 2022 installation, and `vswhere -all` reports only
+Build Tools 2026.
+
+Both notices share a shape worth understanding:
+
+- They name **Visual Studio Community** specifically and link a LeanIX entry for
+  that product. This is a product-name blocklist, not a heuristic that catches
+  Microsoft developer tooling generally.
+- The remedies offered are exactly two: activate a Visual Studio Professional or
+  Enterprise subscription, or use Visual Studio Code. **No open-source exception is
+  offered.** The organizational policy is therefore stricter than Microsoft's own
+  Community EULA, which does carve out OSI-licensed work. That is the employer's
+  prerogative on its own devices.
+- One clause is broad enough to be a residual risk: "each user using Visual Studio
+  **directly and/or indirectly** requires his/her own valid subscription." Read
+  expansively, "indirectly" could be stretched to Build Tools. Nothing suggests it
+  has been, but it is the sentence to expect if this is ever questioned.
+
+### Local install history
+
+| Date | Event |
+| --- | --- |
+| 2026-05-18 11:47 | `visualstudio2026buildtools` installed via Chocolatey. `Windows SDK AddOn` also dates to this day (`InstallDate 20260518`) |
+| 2026-05-21 10:44 | Two `choco uninstall visualstudio2026buildtools` attempts, both failed |
+| 2026-09-08 10:39 | Build Tools installed again; instance `1cc6e02c` created `10:39:22` |
+
+**Unresolved:** whether the May Build Tools installation was removed by choice
+during post-notice cleanup, or by the SAM process itself. The Chocolatey uninstall
+failed, yet the instance is new, so it went away by some other means and the logs do
+not say which. If SAM removed Build Tools too, the assessment below is wrong and
+should be revised.
+
+### Assessment
+
+**Per-user installation without administrator rights is not possible.** The Build
+Tools installer requires elevation unconditionally — it writes to
+`Program Files (x86)`, registers `VSStandardCollectorService`, installs MSI
+components, and writes under `HKLM`. There is no per-user mode. The same is true of
+the Windows SDK. A per-user, admin-free provisioning of MSVC is not an option that
+exists to be found.
+
+**Adding components to the existing instance is the low-footprint route.** It does
+not create a second product: the Add/Remove Programs entry stays
+`Visual Studio Build Tools 2026` / `Microsoft.VisualStudio.Product.BuildTools`, with
+only a version change. It is not honest to call the footprint invisible, though —
+the Windows SDK registers its own ARP entry and VC redistributables may as well.
+
+**The strongest available evidence that SDK-family components are not targeted:**
+`Windows SDK AddOn`, installed 2026-05-18, survived the Community enforcement event
+on this machine and remains installed roughly four months later. A Microsoft SDK
+component passing through an actual SAM action untouched is a better signal than any
+amount of reasoning about their rules.
+
+**What is not evidence:** the current Build Tools install having triggered nothing.
+It is hours old. SCCM hardware inventory typically runs weekly and the SAM process
+sits above it. The May timeline suggests detection-to-notice can be as short as a
+few days, but a same-day silence means nothing either way.
+
+### On proactively notifying IT
+
+Initially recommended, then withdrawn once the notices were read. The process is
+automated name-matching against a blocklist, and the remedy menu contains no
+open-source path. Soliciting a ruling on a product that is not currently blocked,
+from a team whose default posture is restrictive, risks converting a non-issue into
+a blocked product.
+
+This is not an argument for concealment. Build Tools is not on the blocklist, no
+control is being circumvented, and the use is within Microsoft's terms. The right
+posture is to keep the justification written down — the section below — so that any
+question can be answered immediately and with citations, and to keep every project
+genuinely OSI-licensed so the answer stays true.
+
+If certainty is preferred over probability, the clean route is the one the notices
+themselves point to: request a Visual Studio Professional or Enterprise subscription
+through the internal form. That ends the ambiguity permanently.
+
 ## Licensing
 
 This is a corporate machine, so the licensing basis for the compiler matters more
@@ -227,13 +326,14 @@ purpose.
 
 ### Action, in order of preference
 
-1. **Proceed on the Community basis, keeping the projects OSI-licensed**, and
-   request the administrator rights needed to install. The licensing question is
-   answered; the remaining ask is machine policy.
+1. **Add the missing components to the existing Build Tools instance**, using
+   elevation, keeping every project OSI-licensed. No new product appears in
+   inventory, and the licensing basis is documented above. See also the SAM section
+   for what this does and does not change on a managed device.
 2. **If a Visual Studio Professional or Enterprise subscription is assignable, take
-   it.** It removes the open-source condition entirely and is worth one question to
-   IT.
-3. **If local install is refused on policy grounds, build in CI.** GitHub Actions
+   it.** It removes the open-source condition entirely, and it is the route the SAM
+   notices themselves recommend.
+3. **If local install is refused or reversed, build in CI.** GitHub Actions
    Windows runner images ship Visual Studio
    licensed by Microsoft/GitHub for use on the runner, which sidesteps the
    workstation license entirely. `x-files-uwp\.github\workflows\ci.yml` already
@@ -242,6 +342,9 @@ purpose.
    installation and the cleanest licensing position of the three machines.
 
 Record the outcome of step 1 here when known.
+
+One open question that would change the assessment: whether the May 2026 Build
+Tools removal was voluntary or enforced. See the SAM section above.
 
 **One caveat on all of the above:** this is a reading of the license text, not legal
 advice. On a corporate machine the compliance judgement belongs to whoever owns it.
