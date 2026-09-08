@@ -1,7 +1,7 @@
 # Environment
 
 Audit of the corporate workstation, the exact gap to a working UWP build, and the
-unresolved licensing question that gates provisioning.
+licensing constraint that gates provisioning.
 
 Audited 2026-09-08.
 
@@ -54,48 +54,118 @@ Note that the Build Tools `installDate` is `2026-09-08`, the same day as this
 audit, so this is a fresh and partially failed install rather than a long-lived
 broken one.
 
-## The licensing question — unresolved and blocking
+## The licensing question — terms located, decision still required
 
 This is a corporate machine, so the licensing basis for the compiler matters more
 than the mechanics of installing it.
 
-**Established:**
+### Where the actual terms are
 
-- The **Visual Studio Community** license restricts organizational use.
-  Organizations exceeding 250 PCs *or* US$1M annual revenue may not use it,
-  subject to narrow exceptions (open source contribution, academic research,
-  classroom). Avoiding Community on this machine is the correct instinct.
-- The **Windows SDK** carries its own permissive license for developing
-  applications, with no revenue or organization-size restriction.
-- The installed Build Tools product declares its license as
-  `https://go.microsoft.com/fwlink/?LinkId=2327714`, taken verbatim from
-  `state.json`. That link resolves (HTTP 302) to
-  `https://visualstudio.microsoft.com/license-terms/vs2026-ga-diagnostic-buildtools/`
-  — the *"Microsoft Diagnostic and Build Tools for Visual Studio 2026"* terms.
-  This is a **separate license document from Community**, so Community's
-  250-PC/US$1M clause does not automatically apply to Build Tools.
+The license page for Build Tools renders its body via JavaScript, so a plain fetch
+returns no terms. It does, however, embed an Office viewer pointing at the source
+document, which **can** be fetched directly:
 
-**Not established:** the actual clause text. The license page renders its body
-via JavaScript and returns no terms to a plain fetch, and the local installation
-ships only `Licenses\BuildTools\1033\ThirdPartyNotices.txt` — no EULA on disk.
-Historically these Build Tools terms have conditioned use on the user being
-licensed for some Visual Studio edition; whether that still holds for 2026 could
-not be confirmed here.
+```
+https://visualstudio.microsoft.com/wp-content/uploads/2025/10/Visual_Studio_2026-License-Diagnostic_and_Build_Tools_ENU.docx
+```
 
-**Therefore this is not a green light.** Directionally favourable, unverified in
-substance.
+That is the authoritative text, `EULAID: VS2026_Tools_ENU.1033`, last updated
+**1 October 2025**, titled *"MICROSOFT VISUAL STUDIO 2026 REMOTE DEBUGGER,
+INTELLITRACE COLLECTOR, other DEBUGGERS, AGENTS and BUILD TOOLS"*. The chain that
+leads there: `state.json` gives `https://go.microsoft.com/fwlink/?LinkId=2327714`,
+which 302s to `.../license-terms/vs2026-ga-diagnostic-buildtools/`, whose embed
+points at the `.docx`. The same URL is recorded as `licenseUrl` in the Chocolatey
+package `visualstudio2026buildtools`.
 
-### How to resolve it
+Not the EULA, despite the promising names: the local
+`Licenses\BuildTools\1033\` directory holds only `ThirdPartyNotices.txt`, and the
+cached package `Microsoft.VisualStudio.Net.Eula.Resources` contains only
+`.NET_Framework_EULA.rtf`.
 
-The Build Tools installer displays the EULA before the accept step. Read it
-there, or have IT/legal review the link above. The specific questions to answer:
+### What it says
 
-1. Does use require the user to hold a Visual Studio license or subscription?
-2. Is there any organization-size or revenue restriction?
-3. Is use permitted on a corporate developer workstation, as opposed to only on
-   a build server?
+Read on 2026-09-08. Quotes verbatim; the lettering follows the document's own
+ordering under *Installation and Use Rights*.
 
-Record the answer in this document before provisioning.
+- **(a) Build Tools is a supplement, not a standalone product.**
+
+  > "The software is licensed as a supplement to Visual Studio Community, Visual
+  > Studio Professional, and Visual Studio Enterprise (collectively, "Visual Studio
+  > Products"). Use of the software requires a valid license to one of the Visual
+  > Studio Products."
+
+- **(b)** With such a license, any number of copies may be installed to develop,
+  build, and test applications created with Visual Studio Products.
+
+- **(c)** With such a license, it may also be used to develop, build, and test
+  applications with Visual Studio Code.
+
+- **(d) The exception for those with no Visual Studio license at all** — narrow,
+  and the crux of the matter here:
+
+  > "Separately, if you don't have a valid license to any of the Visual Studio
+  > Products you may still install and use copies of the software to compile and
+  > build C++ components that (i) have been released by a third party under an
+  > open-source software license approved by the Open Source Initiative; and (ii)
+  > are also reasonably required to build your applications ("Open Source
+  > Dependencies")."
+
+  With an explicit limit:
+
+  > "You may not use the software pursuant to subsection (d) to develop and test
+  > Open Source Dependencies, except, and only to the extent, minor modifications
+  > are necessary so that the Open Source Dependencies can be compiled and built
+  > with the software."
+
+  "Minor modifications" is then defined as typo fixes, variable renames, and build
+  script option changes — changes that "do not significantly change the
+  functionality".
+
+- **Build Devices** may be owned by you, hosted on Azure for you, or run by an
+  Authorized Outsourcer, and may be used by others in your organization — but only
+  to build applications developed with Visual Studio Products, or Open Source
+  Dependencies.
+
+**Notably absent:** any organization-size or revenue restriction. There is no
+250-PC clause and no US$1M clause anywhere in the document. That was the specific
+fear about Community, and it does not carry over to Build Tools. There is also no
+restriction to build servers only — a developer workstation is fine.
+
+### What this actually means for this machine
+
+The blocker is not organization size. It is **(a)**: Build Tools requires a valid
+license to Community, Professional, or Enterprise.
+
+- **Community is not available here.** Its own license carries the 250-PC/US$1M
+  restriction, which a company of this size exceeds.
+- **Professional or Enterprise would fully resolve it.** Large organizations
+  commonly hold Visual Studio subscriptions. If one is assignable, Build Tools is
+  unambiguously licensed for everything planned in this repository, and the whole
+  question closes.
+- **Without any Visual Studio license, only (d) applies**, and (d) does not cover
+  this project's goals. It permits compiling third-party OSI-licensed C++
+  components — SDL3, Mesa, and similar — but the spikes in this repository involve
+  writing original application code, which (b) governs and (d) does not grant.
+  Porting an emulator would be worse: adapting a codebase to UWP is squarely
+  "develop and test", well past "minor modifications".
+
+### Action, in order of preference
+
+1. **Ask IT whether a Visual Studio Professional or Enterprise subscription can be
+   assigned.** One question, and a yes ends this section. Do this first.
+2. **If not, build in CI.** GitHub Actions Windows runner images ship Visual Studio
+   licensed by Microsoft/GitHub for use on the runner, which sidesteps the
+   workstation license entirely. `x-files-uwp\.github\workflows\ci.yml` already
+   does this, so the path is proven. See the three-machine split below.
+3. **Personal desktop** for local iteration, which already has a working SDK
+   installation.
+
+Record the outcome of step 1 here when known.
+
+**One caveat on all of the above:** this is a reading of the license text, not
+legal advice. On a corporate machine the compliance judgement belongs to whoever
+owns it. The value of having found the document is that the question to IT is now
+precise — "can I get a VS Professional/Enterprise seat" — rather than open-ended.
 
 ### Why the portable-MSVC route was rejected
 

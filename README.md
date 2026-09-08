@@ -44,6 +44,12 @@ not a shipped port.
 
 ## Status
 
-Environment is **not yet able to build UWP**. See
-[docs/environment.md](docs/environment.md) for the exact gap and the blocking
-licensing question that must be resolved before provisioning.
+Environment is **not yet able to build UWP** — the MSVC and C++/UWP components are
+missing from the installed Build Tools.
+
+The Build Tools license terms have been located and read. There is **no
+organization-size or revenue restriction** (unlike Visual Studio Community), but
+Build Tools is licensed as a supplement requiring a valid Visual Studio
+Community/Professional/Enterprise license. The next action is a single question to
+IT about a Professional or Enterprise seat, with CI as the fallback. Details and
+verbatim quotes in [docs/environment.md](docs/environment.md).
