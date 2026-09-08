@@ -43,6 +43,35 @@ Consequences:
   toolset, and is what supplies `vccorlib.lib`, the `/ZW` WinRT language
   extensions, `platform.winmd`, and the `Microsoft.AppXPackage.targets` MSBuild
   targets. Without it, C++ compiles for desktop but not for UWP.
+- **No UWP MSBuild targets at all**, which blocks **managed** UWP as well as
+  native. Searching the installation for `*AppxPackage*` or `*WindowsXaml*` targets
+  returns nothing.
+
+### Where C# actually comes from, and why UWP C# is blocked anyway
+
+Worth separating, because it is easy to assume the Build Tools installation is what
+builds .NET here. It is not.
+
+C# builds are carried entirely by the **.NET SDK** at `C:\Program Files\dotnet`
+(8.0.424, 9.0.317, 10.0.303). The SDK bundles its own MSBuild — `18.6.14+e730f1db7
+for .NET` — and its own Roslyn compiler at
+`sdk\10.0.303\Roslyn\bincore\csc.dll`. `dotnet build` is self-contained and needs
+neither Visual Studio nor Build Tools. The Build Tools `MSBuildTools` workload is
+therefore redundant for .NET work on this machine.
+
+This also puts all C# work outside the licensing discussion below: the .NET SDK is
+MIT-licensed, is not a Visual Studio product, and requires no Visual Studio
+entitlement. Only the MSVC compiler and the Windows SDK ever raised that question.
+
+**However, UWP C# does not build here either.** `x-files-uwp\XFiles\XFiles.csproj`
+is a classic UWP project — `<TargetPlatformIdentifier>UAP</TargetPlatformIdentifier>`
+and `ProjectTypeGuids` including `{A5A43C5B-DE2A-4C0C-9213-0A381AF9435A}`. That
+project system needs full MSBuild plus the UWP targets, which `dotnet build` cannot
+substitute for and which are absent here.
+
+The practical consequence for provisioning: the missing piece is not "C++". It is
+**UWP support plus the Windows SDK**, which serve managed and native UWP alike, with
+the MSVC toolset layered on top for the C++ side. One request covers both.
 
 A misleading artifact: Chocolatey has `visualstudio2026-workload-vctools`
 recorded under `C:\ProgramData\chocolatey\lib\`, but the workload is not
@@ -103,11 +132,10 @@ Both notices share a shape worth understanding:
 | 2026-05-21 10:44 | Two `choco uninstall visualstudio2026buildtools` attempts, both failed |
 | 2026-09-08 10:39 | Build Tools installed again; instance `1cc6e02c` created `10:39:22` |
 
-**Unresolved:** whether the May Build Tools installation was removed by choice
-during post-notice cleanup, or by the SAM process itself. The Chocolatey uninstall
-failed, yet the instance is new, so it went away by some other means and the logs do
-not say which. If SAM removed Build Tools too, the assessment below is wrong and
-should be revised.
+**Resolved:** the May Build Tools installation was removed **voluntarily**, out of
+caution after the Community notice, not by the SAM process. Build Tools has never
+itself been the subject of an enforcement action here. Confirmed by the maintainer,
+2026-09-08. This is what the assessment below rests on.
 
 ### Assessment
 
@@ -343,8 +371,8 @@ purpose.
 
 Record the outcome of step 1 here when known.
 
-One open question that would change the assessment: whether the May 2026 Build
-Tools removal was voluntary or enforced. See the SAM section above.
+Note that C# work needs none of this — see *Where C# actually comes from* above. The
+provisioning request is about UWP support, the Windows SDK, and MSVC.
 
 **One caveat on all of the above:** this is a reading of the license text, not legal
 advice. On a corporate machine the compliance judgement belongs to whoever owns it.
