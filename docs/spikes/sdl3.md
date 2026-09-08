@@ -10,7 +10,8 @@ the entire reason for the ordering.
 
 ## Prerequisites
 
-- The licensing question in [environment.md](../environment.md) resolved.
+- Administrator rights obtained to install the missing components. Licensing itself
+  is settled — see [environment.md](../environment.md).
 - MSVC + `ComponentGroup.UWP.VC.BuildTools` + Windows SDK installed and verified.
 - Series X in Dev Mode, IP known, Device Portal reachable on port 11443.
 

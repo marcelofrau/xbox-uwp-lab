@@ -29,7 +29,7 @@ not a shipped port.
 | Document | Purpose |
 | --- | --- |
 | [docs/goals.md](docs/goals.md) | Objectives, non-goals, and definition of done |
-| [docs/environment.md](docs/environment.md) | Audit of the current machine, what is missing, provisioning plan, licensing question |
+| [docs/environment.md](docs/environment.md) | Audit of the current machine, what is missing, provisioning plan, licensing basis |
 | [docs/devmode-limitations.md](docs/devmode-limitations.md) | Memory, JIT, lifecycle, and API restrictions with sourced evidence |
 | [docs/filesystem.md](docs/filesystem.md) | How UWP file access actually works on Xbox, and the three viable strategies |
 | [docs/port-recipe.md](docs/port-recipe.md) | The five-step pattern every working port in the reference set follows |
@@ -47,9 +47,10 @@ not a shipped port.
 Environment is **not yet able to build UWP** — the MSVC and C++/UWP components are
 missing from the installed Build Tools.
 
-The Build Tools license terms have been located and read. There is **no
-organization-size or revenue restriction** (unlike Visual Studio Community), but
-Build Tools is licensed as a supplement requiring a valid Visual Studio
-Community/Professional/Enterprise license. The next action is a single question to
-IT about a Professional or Enterprise seat, with CI as the fallback. Details and
-verbatim quotes in [docs/environment.md](docs/environment.md).
+Licensing is **resolved, conditionally**. Build Tools carries no organization-size
+or revenue restriction, but is a supplement requiring a Visual Studio license.
+Community supplies that: its enterprise restriction explicitly preserves an
+unlimited-seat carve-out for applications released under OSI-approved open-source
+licenses, which is what this work is. The condition is that the projects stay open
+source. Remaining obstacle is administrator rights, not licensing. Verbatim quotes
+and the reasoning in [docs/environment.md](docs/environment.md).

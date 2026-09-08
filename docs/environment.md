@@ -54,35 +54,50 @@ Note that the Build Tools `installDate` is `2026-09-08`, the same day as this
 audit, so this is a fresh and partially failed install rather than a long-lived
 broken one.
 
-## The licensing question — terms located, decision still required
+## Licensing
 
 This is a corporate machine, so the licensing basis for the compiler matters more
-than the mechanics of installing it.
+than the mechanics of installing it. Both relevant license documents have been
+located and read; this section records them and the conclusion.
+
+**Summary: local builds are licensed, conditionally.** Build Tools is a supplement
+requiring a Visual Studio license. Community supplies that, because its
+enterprise restriction carves out applications released under OSI-approved
+open-source licenses — which is what this work is. The condition is that the
+projects stay open source.
 
 ### Where the actual terms are
 
-The license page for Build Tools renders its body via JavaScript, so a plain fetch
-returns no terms. It does, however, embed an Office viewer pointing at the source
-document, which **can** be fetched directly:
+The license pages render their body via JavaScript, so a plain fetch returns no
+terms. They do, however, embed an Office viewer pointing at the source document,
+which **can** be fetched directly. Both documents were last updated **1 October
+2025**:
 
 ```
+Build Tools:
 https://visualstudio.microsoft.com/wp-content/uploads/2025/10/Visual_Studio_2026-License-Diagnostic_and_Build_Tools_ENU.docx
+  EULAID: VS2026_Tools_ENU.1033
+  "MICROSOFT VISUAL STUDIO 2026 REMOTE DEBUGGER, INTELLITRACE COLLECTOR,
+   other DEBUGGERS, AGENTS and BUILD TOOLS"
+
+Community:
+https://visualstudio.microsoft.com/wp-content/uploads/2025/10/Visual_Studio_2026-License-Community_ENU.docx
+  "MICROSOFT VISUAL STUDIO COMMUNITY 2026"
 ```
 
-That is the authoritative text, `EULAID: VS2026_Tools_ENU.1033`, last updated
-**1 October 2025**, titled *"MICROSOFT VISUAL STUDIO 2026 REMOTE DEBUGGER,
-INTELLITRACE COLLECTOR, other DEBUGGERS, AGENTS and BUILD TOOLS"*. The chain that
-leads there: `state.json` gives `https://go.microsoft.com/fwlink/?LinkId=2327714`,
-which 302s to `.../license-terms/vs2026-ga-diagnostic-buildtools/`, whose embed
-points at the `.docx`. The same URL is recorded as `licenseUrl` in the Chocolatey
-package `visualstudio2026buildtools`.
+The chain that leads to the first: `state.json` gives
+`https://go.microsoft.com/fwlink/?LinkId=2327714`, which 302s to
+`.../license-terms/vs2026-ga-diagnostic-buildtools/`, whose embed points at the
+`.docx`. The same URL is recorded as `licenseUrl` in the Chocolatey package
+`visualstudio2026buildtools`. The Community document follows the same
+`wp-content/uploads/2025/10/` naming pattern.
 
 Not the EULA, despite the promising names: the local
 `Licenses\BuildTools\1033\` directory holds only `ThirdPartyNotices.txt`, and the
 cached package `Microsoft.VisualStudio.Net.Eula.Resources` contains only
 `.NET_Framework_EULA.rtf`.
 
-### What it says
+### What the Build Tools terms say
 
 Read on 2026-09-08. Quotes verbatim; the lettering follows the document's own
 ordering under *Installation and Use Rights*.
@@ -131,41 +146,95 @@ ordering under *Installation and Use Rights*.
 fear about Community, and it does not carry over to Build Tools. There is also no
 restriction to build servers only — a developer workstation is fine.
 
-### What this actually means for this machine
+So Build Tools contributes no restriction of its own. It only forwards the question
+to (a): which Visual Studio license is the supplement resting on?
 
-The blocker is not organization size. It is **(a)**: Build Tools requires a valid
-license to Community, Professional, or Enterprise.
+### What the Community terms say
 
-- **Community is not available here.** Its own license carries the 250-PC/US$1M
-  restriction, which a company of this size exceeds.
-- **Professional or Enterprise would fully resolve it.** Large organizations
-  commonly hold Visual Studio subscriptions. If one is assignable, Build Tools is
-  unambiguously licensed for everything planned in this repository, and the whole
-  question closes.
-- **Without any Visual Studio license, only (d) applies**, and (d) does not cover
-  this project's goals. It permits compiling third-party OSI-licensed C++
-  components — SDL3, Mesa, and similar — but the spikes in this repository involve
-  writing original application code, which (b) governs and (d) does not grant.
-  Porting an emulator would be worse: adapting a codebase to UWP is squarely
-  "develop and test", well past "minor modifications".
+The free option, and therefore the one that matters. Quotes verbatim from
+*Installation and Use Rights*.
+
+- **Individual use** is unconditional:
+
+  > "Individual License. If you are an individual working on your own applications,
+  > either to sell or for any other purpose, you may use the software to develop and
+  > test those applications."
+
+- **Organizational use** grants an unlimited-seat list, of which the first item is
+  decisive here:
+
+  > "Any number of your users may use the software to develop and test:
+  > applications released under Open Source Initiative (OSI) approved open source
+  > software licenses;"
+
+  followed by extensions to Visual Studio, Windows device drivers, classroom and
+  academic use, and certain SQL Server project types. Outside that list, and only
+  for non-enterprises, the cap is five concurrent users.
+
+- **The enterprise restriction**, with its carve-out:
+
+  > "An 'enterprise' is any organization and its affiliates who collectively have
+  > either (a) more than 250 PCs or users or (b) one million U.S. dollars (or the
+  > equivalent in other currencies) in annual revenues..."
+
+  > "If you are an enterprise, your employees and contractors may not use the
+  > software to develop or test your applications, **except for the uses listed in
+  > Section 2(c) above**."
+
+Two details in that last sentence carry the whole conclusion. The restriction is
+scoped to "**your** applications" — the enterprise's own software — and it
+explicitly preserves the Section 2(c) list, including the OSI clause.
+
+### What this means for this machine
+
+**Community is licensed here, conditionally.** The condition is that what gets built
+is released under an OSI-approved open-source license. As of 2026-09-08 that holds:
+`x-files-uwp` and `xb-homebrew-vault` both carry a GPL `LICENSE` file and are public
+on GitHub, and GPL is OSI-approved. The Xbox port work is also not the employer's
+software, so the "your applications" scoping does not reach it either.
+
+Community then satisfies Build Tools clause (a), and the compiler is licensed for
+ordinary development — not merely for the narrow (d) case of compiling third-party
+dependencies.
+
+**Where this stops being true:**
+
+- **Closed-sourcing any of it.** Dropping the OSI license on a project moves it out
+  of Section 2(c)(i) and back under the enterprise restriction.
+- **Anything belonging to the employer.** That is "your applications" in the
+  restriction's sense, and Community is not permitted for it. Employer work needs
+  Professional or Enterprise.
+- **Machine policy is a separate gate.** Installing Build Tools needs administrator
+  rights on a managed device. IT can decline on policy grounds regardless of
+  licensing. Both gates must open; this section only addresses the licensing one.
+
+Note also that the **personal desktop at home** is covered by the Individual License
+above with no open-source condition at all — an individual, own applications, any
+purpose.
 
 ### Action, in order of preference
 
-1. **Ask IT whether a Visual Studio Professional or Enterprise subscription can be
-   assigned.** One question, and a yes ends this section. Do this first.
-2. **If not, build in CI.** GitHub Actions Windows runner images ship Visual Studio
+1. **Proceed on the Community basis, keeping the projects OSI-licensed**, and
+   request the administrator rights needed to install. The licensing question is
+   answered; the remaining ask is machine policy.
+2. **If a Visual Studio Professional or Enterprise subscription is assignable, take
+   it.** It removes the open-source condition entirely and is worth one question to
+   IT.
+3. **If local install is refused on policy grounds, build in CI.** GitHub Actions
+   Windows runner images ship Visual Studio
    licensed by Microsoft/GitHub for use on the runner, which sidesteps the
    workstation license entirely. `x-files-uwp\.github\workflows\ci.yml` already
    does this, so the path is proven. See the three-machine split below.
-3. **Personal desktop** for local iteration, which already has a working SDK
-   installation.
+4. **Personal desktop** for local iteration, which already has a working SDK
+   installation and the cleanest licensing position of the three machines.
 
 Record the outcome of step 1 here when known.
 
-**One caveat on all of the above:** this is a reading of the license text, not
-legal advice. On a corporate machine the compliance judgement belongs to whoever
-owns it. The value of having found the document is that the question to IT is now
-precise — "can I get a VS Professional/Enterprise seat" — rather than open-ended.
+**One caveat on all of the above:** this is a reading of the license text, not legal
+advice. On a corporate machine the compliance judgement belongs to whoever owns it.
+The value of having found the documents is that the position is now specific and
+checkable — "Community, on the Section 2(c)(i) open-source basis" — rather than a
+guess.
 
 ### Why the portable-MSVC route was rejected
 

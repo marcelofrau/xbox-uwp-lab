@@ -47,8 +47,9 @@ The environment objective is done when all four hold:
 - `cl.exe` compiles a UWP-targeted translation unit on this machine.
 - `makeappx.exe` and `signtool.exe` produce a signed `.msix`/`.appxbundle`.
 - That package installs on the Series X over Device Portal and launches.
-- The licensing question in [environment.md](environment.md) is resolved in
-  writing, one way or the other.
+- The licensing basis is recorded in writing. **Done** — see
+  [environment.md](environment.md): Community on the open-source carve-out, valid
+  for as long as the projects stay OSI-licensed.
 
 The spikes are done when an SDL3 window and a Rust-authored process each render
 or log from the console, with the exact reproduction steps committed here.
