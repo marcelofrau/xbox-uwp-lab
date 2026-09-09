@@ -201,6 +201,38 @@ carves out applications released under OSI-approved open-source licenses — whi
 by standing policy, everything here is. What remains is administrator rights on a
 managed device, which is machine policy rather than licensing.
 
+```mermaid
+flowchart TD
+    BT["Visual Studio Build Tools 2026
+    installed on this machine"] -->|"is only a supplement,
+    requires a Visual Studio license (clause a)"| VS["Which Visual Studio product?"]
+    VS -->|"Community — free"| ENT{"Employer is an
+    'enterprise'?
+    >250 PCs or >US$1M revenue"}
+    ENT -->|yes| CARVE{"Software released under an
+    OSI-approved open-source license?
+    Section 2(c)(i)"}
+    ENT -->|no| OK1["Licensed — no restriction applies"]
+    CARVE -->|yes| OK2["Licensed — unlimited seats,
+    carve-out explicitly survives
+    the enterprise restriction"]
+    CARVE -->|no| BLOCKED["Not licensed under Community
+    would need Professional/Enterprise"]
+
+    POLICY["Standing policy: every project
+    in this workspace is GPL-3.0
+    (or another OSI license)"] --> CARVE
+
+    style OK2 fill:#238636,color:#fff
+    style BLOCKED fill:#da3633,color:#fff
+    style POLICY fill:#1f6feb,color:#fff
+```
+
+This machine sits in the `OK2` branch, and only stays there for as long as the
+standing open-source policy holds: every project in this workspace ships under
+GPL-3.0 or another OSI-approved license, by design, not by exception. See
+[README.md](../README.md) and [goals.md](goals.md).
+
 ### Where the actual terms are
 
 The license pages render their body via JavaScript, so a plain fetch returns no
@@ -561,6 +593,59 @@ Certification Kit *` entries plus `Visual C++ Library CRT Appx Package`, all
 `10.1.26100.8249` or `14.51.36244`. That is the SDK's normal behaviour and matches
 the `Windows SDK AddOn` entry that has sat on this machine since 2026-05-18 without
 triggering anything.
+
+### Why no IDE — devenv.exe never runs on this machine
+
+Worth stating explicitly, since "Visual Studio" in casual speech usually means the
+IDE: nothing in this repository, in the provisioning script, or in the two spikes
+launches `devenv.exe`. **Build Tools does not ship it.** It is a separate SKU —
+`vs_BuildTools.exe` installs the compiler, linker, SDK, and MSBuild targets only.
+There is no editor, no solution explorer, no XAML designer, and no `.sln`
+double-click workflow available on this machine, by construction, not by choice.
+
+```mermaid
+flowchart LR
+    subgraph CLI["Everything used here — command line only"]
+        direction LR
+        SRC["source: .cpp / .cs / Cargo.toml"] --> MSB["MSBuild.exe
+        or cargo / rustc"]
+        MSB --> CL["cl.exe / link.exe
+        (invoked by MSBuild or vcvars)"]
+        CL --> OBJ[".exe / .dll"]
+        OBJ --> MAKEAPPX["makeappx.exe"]
+        MAKEAPPX --> SIGN["signtool.exe
+        + self-signed .pfx"]
+        SIGN --> PKG[".msix / .appx"]
+        PKG --> WDP["Device Portal REST API
+        port 11443, over Wi-Fi"]
+    end
+    WDP --> XBOX["Xbox Series X
+    Developer Mode"]
+
+    style CLI fill:#0d1117,color:#c9d1d9,stroke:#30363d
+    style XBOX fill:#238636,color:#fff
+```
+
+Every box in that chain is a console executable or an HTTP call, so it's driven
+identically from a terminal, a `.ps1`/`.cmd` script, or a GitHub Actions runner —
+which is exactly what the [Environment split](#environment-split) below relies on.
+The `x-files-uwp` reference project already deploys this way:
+`scripts\build.ps1` → `scripts\package.ps1` → `scripts\deploy-xbox.ps1`, each a thin
+wrapper around one of the tools in the diagram, and `.github\workflows\ci.yml`
+runs the same sequence unattended on a hosted runner.
+
+Two consequences follow:
+
+1. **No Visual Studio Community license question for the IDE**, because there is
+   no IDE. The licensing analysis above is entirely about the *toolchain*
+   (compiler/SDK), which is what Build Tools supplies and what Community's terms
+   gate. An IDE seat, if one is ever wanted for editing convenience, is a separate
+   and unrelated question from whether this machine can *build*.
+2. **Remote debugging through Visual Studio — documented elsewhere as unreliable
+   even when available (see [devmode-limitations.md](devmode-limitations.md),
+   "Debugging is unreliable")** — is moot here anyway. Device Portal is the only
+   deploy and inspect path, which the reference ports already treat as primary
+   rather than as a fallback.
 
 ## Environment split
 

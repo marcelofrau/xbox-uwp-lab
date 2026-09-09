@@ -70,19 +70,27 @@ platform demands of the activation path.
 
 The same "wrap, don't fork" shape the C++ ports use, with Rust in the core slot:
 
+```mermaid
+flowchart TD
+    M["Package.appxmanifest
+    EntryPoint=Shell.App"] --> S
+    S["C++/WinRT shell — compiled /ZW
+    implements IFrameworkViewSource / IFrameworkView
+    owns activation, CoreWindow, swapchain, gamepad, file pickers
+    reaches 'activated' fast to satisfy the startup watchdog"] --> R
+    R["Rust core — staticlib or cdylib
+    target x86_64-uwp-windows-msvc
+    exposes a C ABI: init / tick / shutdown / input / framebuffer"] --> U
+    U["uwp-dep — SDL3.dll, libuwp.dll
+    packaged inside the appx"]
+
+    style S fill:#1f6feb,color:#fff
+    style R fill:#da3633,color:#fff
 ```
-Package.appxmanifest  →  EntryPoint="Shell.App"
-      │
-      ▼
-C++/WinRT shell  (compiled /ZW, implements IFrameworkViewSource/IFrameworkView)
-      │  owns activation, CoreWindow, swapchain, gamepad, file pickers
-      │  reaches "activated" fast to satisfy the startup watchdog
-      ▼
-Rust core  (staticlib or cdylib, target x86_64-uwp-windows-msvc)
-      │  exposes a C ABI: init / tick / shutdown / input / framebuffer
-      ▼
-uwp-dep  (SDL3.dll, libuwp.dll — packaged inside the appx)
-```
+
+Rust cannot occupy the `M`→`S` slot — the platform requires the activation path to
+be a WinRT class with `/ZW` semantics, which Rust cannot emit. It occupies `R`,
+called from the C++ shell through a C ABI boundary.
 
 Two linkage choices:
 
@@ -141,6 +149,28 @@ Two options, in order of preference:
    files, processes, or the console would fail. Only viable for a genuinely
    self-contained computation core, and needs verification that the linker accepts
    the mixed CRT. Treat as an experiment, not a plan.
+
+## Decision tree for the spike
+
+```mermaid
+flowchart TD
+    A["cargo build -Z build-std=std,panic_abort
+    --target x86_64-uwp-windows-msvc"] -->|succeeds| B["link against vccorlib
+    via -C link-arg=, drop desktop kernel32/user32/gdi32"]
+    A -->|fails| F1["Fallback 1: #![no_std] core, C ABI
+    sidesteps Tier 3 std entirely — preferred fallback"]
+    B -->|links| C["Rust core called from C++/WinRT shell
+    over C ABI — see architecture above"]
+    B -->|link errors on CRT| B
+    F1 --> C
+    F1 -.->|only if no_std is not viable| F2["Fallback 2: target desktop
+    x86_64-pc-windows-msvc, link into UWP shell
+    unproven — AppContainer forbids desktop std's file/process APIs"]
+
+    style A fill:#1f6feb,color:#fff
+    style C fill:#238636,color:#fff
+    style F2 fill:#da3633,color:#fff
+```
 
 ## Honest assessment
 

@@ -27,6 +27,10 @@ Only needed if installing on a Windows PC as well as the console. From
 `Mega-Man-X8-16-bit-uwp-edition\docs\Licoes_do_Port_Godot3_para_UWP_Xbox.md:74`:
 
 > `O erro 0x800B0109 no PC indica que o certificado autoassinado não foi confiado… foi necessário importá-lo, com elevação, em LocalMachine\Root e LocalMachine\TrustedPeople.`
+>
+> ("Error 0x800B0109 on PC means the self-signed certificate wasn't trusted…
+> it had to be imported, elevated, into LocalMachine\Root and
+> LocalMachine\TrustedPeople.")
 
 ### Console-side trust
 

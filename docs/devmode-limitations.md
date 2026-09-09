@@ -116,7 +116,27 @@ OpenBSD. Consequences in the same file:
   `"Bad memory protect flags %d: W^X is in effect, can't both write and exec"`.
 
 So a page may be writable or executable, never both at once. A JIT must explicitly
-flip protection between emitting code and running it. This matches the
+flip protection between emitting code and running it.
+
+```mermaid
+sequenceDiagram
+    participant JIT as JIT / dynarec
+    participant Mem as Memory page
+
+    JIT->>Mem: VirtualAllocFromApp(PAGE_READWRITE)
+    Note over Mem: writable, not executable
+    JIT->>Mem: emit generated x86/native code
+    JIT->>Mem: VirtualProtectFromApp(PAGE_EXECUTE)
+    Note over Mem: cache_make_executable() —<br/>now executable, no longer writable
+    JIT->>Mem: jump to generated code, run it
+    JIT->>Mem: VirtualProtectFromApp(PAGE_READWRITE)
+    Note over Mem: cache_make_writable() —<br/>flip back before the next emit
+```
+
+Calling plain `VirtualAlloc`/`VirtualProtect` with `PAGE_EXECUTE_READWRITE` — the
+desktop shortcut every one of these engines started with — returns `NULL` or fails
+outright in an AppContainer. There is no way to hold both flags at once on this
+platform; the flip is mandatory, not an optimization. This matches the
 `cache_make_writable()` / `cache_make_executable()` pair that dosbox added, and
 confirms that pattern is mandatory rather than defensive.
 
@@ -313,6 +333,9 @@ A concrete instance of the same class of bug, from the Godot port —
 `Mega-Man-X8-16-bit-uwp-edition\docs\Licoes_do_Port_Godot3_para_UWP_Xbox.md:49`:
 
 > `O cache tentava aquecer 177 partículas e shaders antes da primeira tela. No UWP isso podia fechar o aplicativo.`
+>
+> ("The cache tried to warm 177 particles and shaders before the first screen.
+> On UWP this could crash the app.")
 
 ## Debugging is unreliable
 
@@ -361,6 +384,10 @@ skips `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` entirely when `UWP_BUILD` is on
 `Mega-Man-X8-16-bit-uwp-edition\docs\Licoes_do_Port_Godot3_para_UWP_Xbox.md:74`:
 
 > `O erro 0x800B0109 no PC indica que o certificado autoassinado não foi confiado… foi necessário importá-lo, com elevação, em LocalMachine\Root e LocalMachine\TrustedPeople.`
+>
+> ("Error 0x800B0109 on PC means the self-signed certificate wasn't trusted…
+> it had to be imported, elevated, into LocalMachine\Root and
+> LocalMachine\TrustedPeople.")
 
 On the console side the equivalent step is installing the `.cer` through Device
 Portal → Certificates. See [deploy.md](deploy.md).

@@ -9,6 +9,33 @@ live here. It exists to answer three questions before any porting work starts:
 3. What is the shortest path from "empty folder" to "signed appx running on the
    console" — first for a C++/SDL3 hello world, then for Rust?
 
+```mermaid
+flowchart LR
+    Q1["1. Environment
+    can it build UWP?"] --> D1["docs/environment.md"]
+    Q2["2. Platform
+    what does Dev Mode forbid?"] --> D2["docs/devmode-limitations.md
+    docs/filesystem.md"]
+    Q3["3. Path to console
+    shortest proven route"] --> D3["docs/port-recipe.md
+    docs/spikes/*.md"]
+
+    D1 --> S1["Spike 1: SDL3 hello world"]
+    D2 --> S1
+    D3 --> S1
+    S1 --> S2["Spike 2: Rust hello world"]
+    S2 --> PORTS["Ports — deferred
+    docs/targets/*.md"]
+
+    style D1 fill:#238636,color:#fff
+    style S1 fill:#1f6feb,color:#fff
+    style S2 fill:#9e6a03,color:#fff
+    style PORTS fill:#30363d,color:#c9d1d9,stroke-dasharray: 5 5
+```
+
+Question 1 is answered as of 2026-09-08 — see [Status](#status). Questions 2 and
+3 are mapped, not yet exercised on hardware; the spikes are next.
+
 ## Scope
 
 **In scope:** environment provisioning, platform limitation research, the
@@ -30,6 +57,7 @@ not a shipped port.
 | --- | --- |
 | [docs/goals.md](docs/goals.md) | Objectives, non-goals, and definition of done |
 | [docs/environment.md](docs/environment.md) | Audit of the current machine, what is missing, provisioning plan, licensing basis |
+| [docs/install-guide.md](docs/install-guide.md) | Step-by-step: reproduce the provisioning done on this machine, on another |
 | [docs/devmode-limitations.md](docs/devmode-limitations.md) | Memory, JIT, lifecycle, and API restrictions with sourced evidence |
 | [docs/filesystem.md](docs/filesystem.md) | How UWP file access actually works on Xbox, and the three viable strategies |
 | [docs/port-recipe.md](docs/port-recipe.md) | The five-step pattern every working port in the reference set follows |
@@ -57,6 +85,11 @@ restriction, but is a supplement requiring a Visual Studio license. Community
 supplies that: its enterprise restriction explicitly preserves an unlimited-seat
 carve-out for applications released under OSI-approved open-source licenses, and
 everything in this workspace is GPL-3.0 by standing policy.
+
+**No IDE dependency.** Build Tools does not ship `devenv.exe` — the whole chain
+(compiler, linker, SDK tools, packaging, signing, deploy) is command-line and
+scriptable, identically on a workstation or a CI runner. See
+[docs/environment.md — Why no IDE](docs/environment.md#why-no-ide--devenvexe-never-runs-on-this-machine).
 
 Next: Spike 1 (SDL3 hello world), then Spike 2 (Rust).
 

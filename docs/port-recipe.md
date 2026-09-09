@@ -6,6 +6,23 @@ should be a deliberate decision.
 
 Paths are relative to `D:\workspace\_non_work_\`.
 
+```mermaid
+flowchart TD
+    A["1. Wrap, don't fork
+    upstream stays a library"] --> B["2. Package.appxmanifest
+    in the new UWP target"]
+    B --> C["3. Force store mode
+    AppContainerApplication=true
+    CMAKE_SYSTEM_NAME=WindowsStore"]
+    C --> D["4. POSIX/CRT shim header
+    force-included with /FI"]
+    D --> E["5. Deploy over Device Portal
+    not Visual Studio remote debug"]
+
+    style A fill:#1f6feb,color:#fff
+    style E fill:#238636,color:#fff
+```
+
 ## 1. Do not fork the engine — wrap it
 
 The upstream codebase stays a library and a **new UWP target owns `main`**. This
@@ -66,9 +83,11 @@ set(CMAKE_SYSTEM_VERSION 10.0.19041.0)
 
 (`sm64ex-uwp\ports\uwp\CMakeLists.txt:3-4`, `Starfox64Recomp-uwp\uwp\CMakeLists.txt:5-6`)
 
-Note the pinned SDK version — this is why
-`Microsoft.VisualStudio.Component.Windows10SDK.19041` is in the provisioning list
-in [environment.md](environment.md).
+Note the pinned SDK version. `Windows10SDK.19041` does not exist as an installable
+component in the VS 2026 (18.x) channel — see the provisioning notes in
+[environment.md](environment.md). The value that matters for console compatibility
+is `WindowsTargetPlatformMinVersion`, not the SDK you build with; this repo builds
+with SDK 26100 and targets `10.0.19041.0` as the minimum.
 
 **Dependencies** come from one of two places: the `x64-uwp` vcpkg triplet
 (`sm64ex-uwp\ports\uwp\CMakeLists.txt:10`) or a prebuilt binary repository
