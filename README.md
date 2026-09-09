@@ -51,6 +51,13 @@ shape. Nothing in this repository modifies them.
 capture research, not to start work. The immediate goal is a proven environment,
 not a shipped port.
 
+## For agents picking this up
+
+[CLAUDE.md](CLAUDE.md) has the full handoff briefing: hard constraints, current
+status, next steps, repo map, conventions. Two project subagents are defined
+under [.claude/agents/](.claude/agents/): `spike-runner` (build/package/deploy
+the spikes) and `port-researcher` (research a target dossier).
+
 ## Documents
 
 | Document | Purpose |
