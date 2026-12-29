@@ -11,7 +11,9 @@ full emulators.
 
 [`harness/xbox-probe`](../harness/xbox-probe) is a tiny, zero-external-dependency
 Xbox Dev Mode UWP AppContainer app exposing a Winsock2 HTTP/JSON probe server
-(`:8765`), paired with a PC-side CLI + MCP bridge
+(`:8765`), paired with a workspace **agent skill**
+([`.agents/skills/xbox-probe/SKILL.md`](../.agents/skills/xbox-probe/SKILL.md))
+and a zero-dep Python CLI (with optional `--mcp` stdio mode)
 ([`harness/mcp/xbox_probe_mcp.py`](../harness/mcp/xbox_probe_mcp.py)), focused
 first on the two highest-priority open questions on retail Xbox Series X|S:
 

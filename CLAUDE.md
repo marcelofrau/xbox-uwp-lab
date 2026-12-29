@@ -12,9 +12,11 @@ hardware probe lab** for porting software to Xbox Series X|S in Developer Mode
 
 - `docs/` holds the sourced handbook, platform limits, and dossiers.
 - `harness/` holds the lightweight **Xbox Dev Mode Probe Harness**
-  (`xbox-probe` UWP app + `xbox_probe_mcp.py` CLI/MCP bridge + build/package/deploy
-  scripts) for empirically probing memory limits (>5 GB), loopback/IPC
-  networking, PE/WinRT APIs, and D3D12 caps directly on retail consoles.
+  (`xbox-probe` UWP app + `xbox_probe_mcp.py` CLI/optional MCP bridge +
+  build/package/deploy scripts) paired with the project skill
+  [`.agents/skills/xbox-probe/SKILL.md`](.agents/skills/xbox-probe/SKILL.md)
+  for empirically probing memory limits (>5 GB), loopback/IPC networking,
+  PE/WinRT APIs, and D3D12 caps directly on retail consoles.
 - No emulator ports live here — those stay in their own repositories.
 
 ## Hard constraints — do not violate

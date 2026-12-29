@@ -93,7 +93,9 @@ flowchart LR
   - **[Agent-Driven Xbox Probe Harness](docs/probe-harness.md)** (`harness/`) —
     lightweight Xbox Dev Mode UWP probe app (Winsock2 HTTP `:8765`, SEH-guarded
     probes for **>5 GB memory exploration**, **loopback/local IPC matrix**, PE
-    exports, WinRT classes, and D3D12 caps) + PC-side CLI/MCP bridge
+    exports, WinRT classes, and D3D12 caps), workspace skill
+    ([`.agents/skills/xbox-probe/SKILL.md`](.agents/skills/xbox-probe/SKILL.md)),
+    and zero-dep Python CLI / optional MCP bridge
     ([`xbox_probe_mcp.py`](harness/mcp/xbox_probe_mcp.py)).
   - **[MAME UWP](docs/targets/mame.md)** — `0.237` M0 bring-up (`1876 -> 8`
     errors left), restoring official UWP OSD forward to `0.289`
