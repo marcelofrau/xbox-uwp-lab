@@ -47,8 +47,9 @@ flowchart LR
         MAME["In Progress
         MAME UWP (0.237 -> 0.289)
         docs/targets/mame.md"]
-        PROBE["Active: Agent Probe Harness (v0.1.0.6)
+        PROBE["Active: Agent Probe Harness (v0.1.0.7)
         HTTP :8765 + TV HUD + Device Portal CLI
+        FFI / Dual-View x64 / Live DLL Upload
         VEH 16 GB Pager • Native PackageManager
         docs/probe-harness.md"]
     end
@@ -91,10 +92,11 @@ flowchart LR
     (`v2026.4.1.162`) — solved the Xbox tile-launch kill (ODS on libco stack +
     early `Activate`), XAudio2 DRC, x86 dynarec, and USB mouse identity research.
 - **Phase 2 — Active:**
-  - **[Agent-Driven Xbox Probe Harness](docs/probe-harness.md)** (`harness/`, `v0.1.0.6`) —
+  - **[Agent-Driven Xbox Probe Harness](docs/probe-harness.md)** (`harness/`, `v0.1.0.7`) —
     live Xbox Dev Mode UWP probe app (Winsock2 HTTP `:8765`, live Direct2D TV
-    HUD + keep-awake, Device Portal `:11443` CLI, workspace skill
-    [`.agents/skills/xbox-probe/SKILL.md`](.agents/skills/xbox-probe/SKILL.md)).
+    HUD + keep-awake, Device Portal `:11443` CLI, **zero-rebuild Win64 FFI,
+    Dual-View x64 micro-runner & <1 s compiled C++/Rust DLL upload/execution**,
+    and workspace skill [`.agents/skills/xbox-probe/SKILL.md`](.agents/skills/xbox-probe/SKILL.md)).
     Already proved the **[5,120 MB GameOS partition & transparent 8–16 GB VEH/ZRAM
     WorkRAM architecture](docs/memory-architecture.md)** and **[native
     `PackageManager` standalone `.msix` installation without loopback or
@@ -141,7 +143,7 @@ flowchart LR
 
 | Document | Purpose |
 | --- | --- |
-| [**docs/probe-harness.md**](docs/probe-harness.md) | **Live (`v0.1.0.6`)** — Xbox Dev Mode Probe Harness (`harness/`), HTTP `:8765`, live Direct2D TV HUD, Device Portal CLI, arbitrary code execution & `.agents/skills/xbox-probe` |
+| [**docs/probe-harness.md**](docs/probe-harness.md) | **Live (`v0.1.0.7`)** — Xbox Dev Mode Probe Harness (`harness/`), HTTP `:8765`, TV HUD, Device Portal CLI, **FFI / Dual-View x64 / <1 s compiled DLL upload**, & `.agents/skills/xbox-probe` |
 | [**docs/device-portal-api.md**](docs/device-portal-api.md) | Live-mapped **Xbox Series X Device Portal (`:11443`) REST API** (104 routes, `DefaultUWPContentTypeToGame`, `/ext/screenshot`, `/api/registryeditor/*`) |
 | [**docs/experiments/2026-12-29-series-x-baseline.md**](docs/experiments/2026-12-29-series-x-baseline.md) | **Live Series X (`26100.9691`) raw experiment log** — 5,120 MB kernel proof, 1,024 MB `MapView` cap, 16 GB NVMe `file_map`, 8–16 GB VEH pager (`9.44 µs/fault`), native `PackageManager` install, 11-way loopback/IPC |
 | [**docs/goals.md**](docs/goals.md) | Phase 1 completed milestones and Phase 2 objectives |

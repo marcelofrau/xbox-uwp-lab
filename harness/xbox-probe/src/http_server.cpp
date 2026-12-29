@@ -146,17 +146,18 @@ void HttpProbeServer::ServerLoop() {
 
 void HttpProbeServer::HandleClient(uintptr_t client_sock) {
     SOCKET c = static_cast<SOCKET>(client_sock);
-    DWORD timeout_ms = 10000;
+    DWORD timeout_ms = 30000;
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
     setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
 
     std::string raw;
     raw.reserve(4096);
-    char buf[2048];
+    char buf[16384];
     size_t hdr_end = std::string::npos;
     size_t content_len = 0;
+    constexpr size_t kMaxHttpRequestBytes = 16 * 1024 * 1024;
 
-    while (raw.size() < 256 * 1024) {
+    while (raw.size() < kMaxHttpRequestBytes) {
         int n = recv(c, buf, sizeof(buf), 0);
         if (n <= 0) break;
         raw.append(buf, static_cast<size_t>(n));
@@ -167,6 +168,9 @@ void HttpProbeServer::HandleClient(uintptr_t client_sock) {
                 size_t cl = hdrs_low.find("content-length:");
                 if (cl != std::string::npos) {
                     content_len = static_cast<size_t>(std::strtoull(hdrs_low.c_str() + cl + 15, nullptr, 10));
+                    if (hdr_end + 4 + content_len <= kMaxHttpRequestBytes) {
+                        raw.reserve(hdr_end + 4 + content_len);
+                    }
                 }
             }
         }
@@ -269,6 +273,18 @@ void HttpProbeServer::HandleClient(uintptr_t client_sock) {
             ctx->response = HandleApiProbe(ctx->body);
         } else if (ctx->path == "/api/probe/d3d12") {
             ctx->response = HandleD3D12Probe();
+        } else if (ctx->path == "/api/probe/call") {
+            ctx->response = HandleFfiCall(ctx->body);
+        } else if (ctx->path == "/api/probe/exec_x64") {
+            ctx->response = HandleExecX64(ctx->body);
+        } else if (ctx->path == "/api/probe/module/upload") {
+            ctx->response = HandleModuleUpload(ctx->query, ctx->body);
+        } else if (ctx->path == "/api/probe/module/run") {
+            ctx->response = HandleModuleRun(ctx->body);
+        } else if (ctx->path == "/api/probe/module/list") {
+            ctx->response = HandleModuleList();
+        } else if (ctx->path == "/api/probe/module/unload") {
+            ctx->response = HandleModuleUnload(ctx->body);
         } else {
             ctx->status = 404;
             ctx->response = "{\"error\":\"not_found\",\"path\":\"" + JsonEscape(ctx->path) + "\"}";

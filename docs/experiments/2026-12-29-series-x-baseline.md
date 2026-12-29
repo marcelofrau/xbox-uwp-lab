@@ -263,3 +263,20 @@ With `<rescap:Capability Name="packageManagement" />` declared in
   `Windows.System.MemoryManager`, `Windows.Gaming.Input.Gamepad`,
   `Windows.Devices.Custom.CustomDevice`, `Windows.Networking.Sockets.StreamSocket`,
   `Windows.Graphics.Display.Core.HdmiDisplayInformation`.
+
+---
+
+## 7. Phase 2 Dynamic Execution & Compiled DLL Upload (`v0.1.0.7`)
+
+Verified live on retail Xbox Series X (`OS 10.0.26100.9691`, Game Mode, `debugger: false`, `RAM=32–39 / 5,120 MB`):
+
+| Test | Endpoint / Loader | Measured Outcome |
+| --- | --- | --- |
+| `kernelbase.dll!GetTickCount64()` | `POST /api/probe/call` | `ok: true`, `rax: 3658937`, **`0.31 µs`** |
+| `kernelbase.dll!GetSystemInfo(buf:64)` | `POST /api/probe/call` | `ok: true`, **`5.61 µs`**, valid 64 B `SYSTEM_INFO` (`AMD64=0x0009`, `4096 B` page, `8` cores `0xFF`) |
+| 25 B x64 snippet (`"XBOX-X64"` + `r8+0x337`) | `POST /api/probe/exec_x64` (Dual-View RW/RX) | `ok: true`, `rax: 0x1337`, `out_utf8: "XBOX-X64"`, **`6.33 µs`** |
+| 5 B NULL deref (`31c08b00c3`) | `POST /api/probe/exec_x64` | `ok: false`, **`seh_exception: "0xC0000005"`** caught cleanly in `2.23 ms`; host unaffected |
+| `hello_probe.cpp` (11,264 B C++17 + AVX2 FMA + `XboxProbeHostApi`) | `compile-run --mode memory` (`memory_pe64`) | PC compile **`404 ms`** -> Xbox load **`312.6 µs`** (`19` IAT imports incl. `vcruntime140_app.dll`, `36` `.pdata` entries, `DllMain=true`) -> `ProbeEntry` **`1.48 ms`** (`11.45 GFLOP/s` single-chain AVX2 FMA, `"Microsoft Xbox Series X CPU"`) |
+| `hello_probe.cpp` (11,264 B unsigned `.dll` written to `TempState\modules\`) | `compile-run --mode native` (`kernelbase!LoadLibraryExW`) | **`ok: true`**, `image_base: 0x00007FFF89FD0000`, load **`1.62 ms`**, `ProbeEntry` **`1.49 ms`** (`11.44 GFLOP/s`), clean `FreeLibrary` unload |
+
+**Key empirical discovery:** Inside Xbox Dev Mode (`26100.9691`) with `codeGeneration` + `runFullTrust`, **both** our in-memory PE64 loader (`memory_pe64`, `0.31 ms`, zero disk touch) **and** native `kernelbase.dll!LoadLibraryExW` from `TempState` (`1.62 ms`, full OS loader TLS/EH support) load and execute freshly compiled unsigned x64 `.dll` modules with zero MSIX rebuild.

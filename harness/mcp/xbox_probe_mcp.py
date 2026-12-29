@@ -26,6 +26,7 @@ import json
 import os
 import re
 import ssl
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -66,6 +67,28 @@ def call_xbox(host: str, port: int, method: str, path: str, body: dict[str, Any]
         payload = json.dumps(body or {}).encode("utf-8")
     try:
         conn.request(method, path, body=payload, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            data = {"raw": raw}
+        return {"http_status": resp.status, "data": data}
+    except Exception as exc:
+        return {"http_status": 0, "error": str(exc)}
+    finally:
+        conn.close()
+
+
+def call_xbox_raw(host: str, port: int, path: str, payload: bytes, timeout: float = 60.0) -> dict[str, Any]:
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    headers = {
+        "Accept": "application/json",
+        "X-Probe-Control": "1",
+        "Content-Type": "application/octet-stream",
+    }
+    try:
+        conn.request("POST", path, body=payload, headers=headers)
         resp = conn.getresponse()
         raw = resp.read().decode("utf-8", errors="replace")
         try:
@@ -315,6 +338,74 @@ def dispatch_tool(name: str, args: dict[str, Any], default_host: str, default_po
         return call_xbox(host, port, "POST", "/api/probe/api", body)
     if name == "xbox_d3d12_caps":
         return call_xbox(host, port, "POST", "/api/probe/d3d12", {})
+    if name == "xbox_ffi_call":
+        return call_xbox(host, port, "POST", "/api/probe/call", {
+            "dll": args.get("dll", "kernelbase.dll"),
+            "export": args["export"],
+            "args": args.get("args") or [],
+        })
+    if name == "xbox_exec_x64":
+        code_b64 = args.get("code_b64") or ""
+        if not code_b64 and args.get("hex"):
+            raw_hex = re.sub(r"[^0-9a-fA-F]", "", args["hex"])
+            code_b64 = base64.b64encode(bytes.fromhex(raw_hex)).decode("ascii")
+        payload = {
+            "code_b64": code_b64,
+            "u64_arg": int(args.get("u64_arg", 0)),
+            "out_size": int(args.get("out_size", 4096)),
+        }
+        if args.get("input"):
+            payload["input"] = args["input"]
+        if args.get("input_b64"):
+            payload["input_b64"] = args["input_b64"]
+        return call_xbox(host, port, "POST", "/api/probe/exec_x64", payload)
+    if name == "xbox_module_upload":
+        dll_path = Path(args["dll"])
+        raw_bytes = dll_path.read_bytes()
+        q = urllib.parse.urlencode({
+            "name": args.get("name") or dll_path.stem,
+            "mode": args.get("mode") or "memory",
+            "skip_dllmain": "1" if args.get("skip_dllmain") else "0",
+        })
+        return call_xbox_raw(host, port, f"/api/probe/module/upload?{q}", raw_bytes)
+    if name == "xbox_module_run":
+        return call_xbox(host, port, "POST", "/api/probe/module/run", {
+            "name": args["name"],
+            "entry": args.get("entry") or "ProbeEntry",
+            "input": args.get("input") or "",
+            "out_size": int(args.get("out_size", 65536)),
+        }, timeout=120.0)
+    if name == "xbox_module_list":
+        return call_xbox(host, port, "GET", "/api/probe/module/list")
+    if name == "xbox_module_unload":
+        return call_xbox(host, port, "POST", "/api/probe/module/unload", {"name": args["name"]})
+    if name == "xbox_compile_run":
+        script = Path(__file__).resolve().parents[1] / "scripts" / "compile-module.ps1"
+        src = Path(args["src"]).resolve()
+        mod_name = args.get("name") or src.stem
+        cmd_ps = ["pwsh", "-NoProfile", "-File", str(script), "-Source", str(src), "-Name", mod_name]
+        if args.get("no_crt"):
+            cmd_ps.append("-NoCrt")
+        cp = subprocess.run(cmd_ps, capture_output=True, text=True)
+        if cp.returncode != 0:
+            return {"http_status": 0, "error": "compile_failed", "stdout": cp.stdout, "stderr": cp.stderr}
+        dll_lines = [l.strip() for l in cp.stdout.splitlines() if l.strip().lower().endswith(".dll")]
+        if not dll_lines:
+            return {"http_status": 0, "error": "dll_path_not_found", "stdout": cp.stdout}
+        dll_file = dll_lines[-1]
+        up = dispatch_tool("xbox_module_upload", {
+            "host": host, "port": port, "name": mod_name, "dll": dll_file,
+            "mode": args.get("mode") or "memory", "skip_dllmain": bool(args.get("skip_dllmain", False)),
+        }, host, port, wdp_port)
+        if up.get("http_status") != 200 or not (up.get("data") or {}).get("ok"):
+            return {"http_status": up.get("http_status", 0), "stage": "upload", "compile_log": cp.stdout.strip(), "upload": up}
+        run = dispatch_tool("xbox_module_run", {
+            "host": host, "port": port, "name": mod_name,
+            "entry": args.get("entry") or "ProbeEntry",
+            "input": args.get("input") or "",
+            "out_size": int(args.get("out_size", 65536)),
+        }, host, port, wdp_port)
+        return {"http_status": run.get("http_status", 0), "compile_log": cp.stdout.strip(), "upload": up.get("data"), "run": run.get("data")}
     if name == "xbox_logs":
         return call_xbox(host, port, "GET", f"/api/logs?since={int(args.get('since', 0))}")
     return {"error": f"unknown tool: {name}"}
@@ -402,6 +493,28 @@ def main() -> int:
     ap.add_argument("--dump-exports", default=""); ap.add_argument("--filter", default="")
     ap.add_argument("--limit", type=int, default=200); ap.add_argument("--winrt", nargs="*", default=[])
     sub.add_parser("d3d12")
+    fc = sub.add_parser("call")
+    fc.add_argument("--dll", default="kernelbase.dll"); fc.add_argument("--export", required=True)
+    fc.add_argument("--args", nargs="*", default=[])
+    ex = sub.add_parser("exec-x64")
+    ex.add_argument("--hex", default=""); ex.add_argument("--b64", default="")
+    ex.add_argument("--input", default=""); ex.add_argument("--u64-arg", type=lambda x: int(x, 0), default=0)
+    ex.add_argument("--out-size", type=int, default=4096)
+    mu = sub.add_parser("module-upload")
+    mu.add_argument("--name", default=""); mu.add_argument("--dll", required=True)
+    mu.add_argument("--mode", default="memory", choices=["memory", "native"])
+    mu.add_argument("--skip-dllmain", action="store_true")
+    mr = sub.add_parser("module-run")
+    mr.add_argument("--name", required=True); mr.add_argument("--entry", default="ProbeEntry")
+    mr.add_argument("--input", default=""); mr.add_argument("--out-size", type=int, default=65536)
+    sub.add_parser("module-list")
+    mlu = sub.add_parser("module-unload"); mlu.add_argument("--name", required=True)
+    cr = sub.add_parser("compile-run")
+    cr.add_argument("--src", required=True); cr.add_argument("--name", default="")
+    cr.add_argument("--entry", default="ProbeEntry"); cr.add_argument("--input", default="")
+    cr.add_argument("--mode", default="memory", choices=["memory", "native"])
+    cr.add_argument("--no-crt", action="store_true"); cr.add_argument("--skip-dllmain", action="store_true")
+    cr.add_argument("--out-size", type=int, default=65536)
     lg = sub.add_parser("logs"); lg.add_argument("--since", type=int, default=0)
 
     # Device Portal (:11443) subcommands
@@ -466,6 +579,13 @@ def main() -> int:
         "connect": ("xbox_network_connect", {"target_host": getattr(args, "target_host", ""), "target_port": getattr(args, "target_port", 11443), "proto": getattr(args, "proto", "tcp"), "timeout_ms": getattr(args, "timeout_ms", 2000)}),
         "api": ("xbox_api_probe", {"dll": getattr(args, "dll", ""), "exports": getattr(args, "exports", []), "dump_exports": getattr(args, "dump_exports", ""), "filter": getattr(args, "filter", ""), "limit": getattr(args, "limit", 200), "winrt_classes": getattr(args, "winrt", [])}),
         "d3d12": ("xbox_d3d12_caps", {}),
+        "call": ("xbox_ffi_call", {"dll": getattr(args, "dll", "kernelbase.dll"), "export": getattr(args, "export", ""), "args": getattr(args, "args", [])}),
+        "exec-x64": ("xbox_exec_x64", {"hex": getattr(args, "hex", ""), "code_b64": getattr(args, "b64", ""), "input": getattr(args, "input", ""), "u64_arg": getattr(args, "u64_arg", 0), "out_size": getattr(args, "out_size", 4096)}),
+        "module-upload": ("xbox_module_upload", {"name": getattr(args, "name", ""), "dll": getattr(args, "dll", ""), "mode": getattr(args, "mode", "memory"), "skip_dllmain": getattr(args, "skip_dllmain", False)}),
+        "module-run": ("xbox_module_run", {"name": getattr(args, "name", ""), "entry": getattr(args, "entry", "ProbeEntry"), "input": getattr(args, "input", ""), "out_size": getattr(args, "out_size", 65536)}),
+        "module-list": ("xbox_module_list", {}),
+        "module-unload": ("xbox_module_unload", {"name": getattr(args, "name", "")}),
+        "compile-run": ("xbox_compile_run", {"src": getattr(args, "src", ""), "name": getattr(args, "name", ""), "entry": getattr(args, "entry", "ProbeEntry"), "input": getattr(args, "input", ""), "mode": getattr(args, "mode", "memory"), "no_crt": getattr(args, "no_crt", False), "skip_dllmain": getattr(args, "skip_dllmain", False), "out_size": getattr(args, "out_size", 65536)}),
         "logs": ("xbox_logs", {"since": getattr(args, "since", 0)}),
     }
     tool, targs = mapping[args.cmd]

@@ -1,6 +1,6 @@
 # Agent-Driven Xbox Dev Mode Probe Harness
 
-**Status: Live & verified (`v0.1.0.6`) under [`harness/`](../harness/) on retail Xbox Series X (`OS 10.0.26100.9691`, Game Mode).**
+**Status: Phase 2 live & verified (`v0.1.0.7`) under [`harness/`](../harness/) on retail Xbox Series X (`OS 10.0.26100.9691`, Game Mode).**
 
 ## Motivation & What It Has Already Proven
 
@@ -149,6 +149,12 @@ Mutating/probe `POST` endpoints require header `X-Probe-Control: 1`.
 | `/api/probe/packagemanager/install` | `POST` | Installs a local `file:///.../*.msix` package natively via `PackageManager::AddPackageAsync`. |
 | `/api/probe/packagemanager/remove` | `POST` | Uninstalls a package by `PackageFullName` via `PackageManager::RemovePackageAsync`. |
 | `/api/probe/d3d12` | `POST` | DXGI adapters + D3D12 `CheckFeatureSupport` (`OPTIONS`..`OPTIONS12`, shader model, wave size, UMA). |
+| `/api/probe/call` | `POST` | **Phase 2:** SEH-guarded Generic Win64 FFI caller (`dll!export` with up to 8 `u64:`/`buf:`/`utf8:`/`utf16:`/`null` args). |
+| `/api/probe/exec_x64` | `POST` | **Phase 2:** Dual-View RW/RX native x64 micro-runner (`code_b64`, scratch buffer in `rcx`, `XboxProbeHostApi*` in `r9`, SEH-guarded). |
+| `/api/probe/module/upload` | `POST` | **Phase 2:** Upload compiled x64 `.dll` (raw binary up to 16 MB or JSON `dll_b64`), loaded via **`memory_pe64`** (`VirtualAllocFromApp` + `RW->RX` + `RtlAddFunctionTable`) or **`native_loadlibrary`** (`TempState` + `LoadLibraryExW`). |
+| `/api/probe/module/run` | `POST` | **Phase 2:** Invoke exported `ProbeEntry(host, input, out_buf, out_cap)` on any uploaded module inside `RunSehed(...)`. |
+| `/api/probe/module/list` | `GET` | **Phase 2:** List currently loaded dynamic modules, loader type, base address, size, and exported symbols. |
+| `/api/probe/module/unload` | `POST` | **Phase 2:** Cleanly detach (`DllMain(DLL_PROCESS_DETACH)` / `RtlDeleteFunctionTable` / `VirtualFree` or `FreeLibrary`) one module or `"all"`. |
 
 ---
 
@@ -170,19 +176,36 @@ Every probe in `harness/xbox-probe/src/probe_*.cpp` is compiled with MSVC
   `exception_address`) instead of killing the probe host.
 - **Turnaround:** ~8 s incremental build + ~20 s MSIX deploy & auto-launch.
 
-### 2. Phase 2 Optional Zero-Rebuild Dynamic Execution (<10 ms per run)
+### 2. Zero-Rebuild Dynamic Execution & Compiled Module Upload (Live in `v0.1.0.7`, <1 s)
 
-Because `xbox-probe` already proved both `VirtualAllocFromApp` / Dual-View
-RW/RX code generation (`codeGeneration` capability) and dynamic
-`GetProcAddress` on Xbox OS `26100.9691`, the harness can optionally be
-extended with zero-rebuild dynamic execution endpoints (strictly gated by
-`X-Probe-Control: 1` for LAN Dev Mode):
+Phase 2 eliminates the ~30 s MSIX build/deploy loop completely for research
+code. All three mechanisms are live and verified on retail Xbox Series X
+(`OS 10.0.26100.9691`), strictly gated by `X-Probe-Control: 1` for LAN Dev Mode:
 
-| Phase 2 Extension | Mechanism | Best For |
-| --- | --- | --- |
-| **Generic Win64 FFI Caller** (`/api/probe/call`) | Dynamic `LoadPackagedLibrary`/`GetModuleHandleW` + `GetProcAddress` + small Win64 ABI trampoline inside `RunSehed(...)` (`rcx, rdx, r8, r9`, stack args, `rax` + `GetLastError()`) | Calling arbitrary Win32/ntdll/kernelbase APIs immediately without rebuilding the MSIX |
-| **Dual-View x64 Micro-Runner** (`/api/probe/exec_x64`) | Writes assembled x64 machine code into the RW view of a `CreateFileMappingFromApp(PAGE_EXECUTE_READWRITE)` section, `FlushInstructionCache`, executes via the RX view inside `RunSehed(...)` with a scratch buffer pointer in `rcx` | Instant CPUID/SIMD/cache-line micro-benchmarks and instruction-level experiments (<10 ms) |
-| **Embedded Script Engine** (Lua 5.4 / LuaJIT FFI) | Stateful REPL / multi-step scripts on-console | Interactive struct/COM exploration without round-tripping every step over HTTP |
+| Phase 2 Capability | Endpoint / CLI | Verified Retail Series X Timing | Best For |
+| --- | --- | --- | --- |
+| **Generic Win64 FFI Caller** | `POST /api/probe/call` (`xbox_probe_mcp.py call`) | **`0.31–5.61 µs`** (`GetTickCount64`, `GetSystemInfo(buf:64)`) | Instant Win32 / `ntdll` / `kernelbase` probing with typed `buf:`/`utf8:`/`utf16:`/`u64:` args |
+| **Dual-View x64 Micro-Runner** | `POST /api/probe/exec_x64` (`xbox_probe_mcp.py exec-x64`) | **`6.33 µs`** (25 B x64 snippet -> `0x1337`; NULL deref cleanly caught as `0xC0000005`) | Instruction-level x64/SIMD/`CPUID`/`RDTSC` snippets with zero rebuild |
+| **Compiled C/C++/Rust DLL Upload** | `POST /api/probe/module/{upload,run,unload}` (`compile-run`) | **`404 ms` PC compile + `0.31 ms` (`memory_pe64`) or `1.62 ms` (`native_loadlibrary`) load + `1.48 ms` run** | Full native C++17/C/Rust experiments sharing [`xbox_probe_abi.h`](../harness/xbox-probe/include/xbox_probe_abi.h) (live TV HUD logging, `MemoryManager`, QPC, UWP paths) |
+
+#### Dual Module Loaders (`--mode memory` vs. `--mode native`)
+
+- **`memory` (`memory_pe64`, default):** Zero disk touch. Maps the PE64 sections
+  into `VirtualAllocFromApp`, applies `DIR64`/`HIGHLOW` relocations, resolves
+  the IAT against loaded UWP/App-CRT modules (`vcruntime140_app.dll`,
+  `api-ms-win-crt-*`, `kernelbase.dll`, etc.), transitions `.text` to
+  `PAGE_EXECUTE_READ` via `VirtualProtectFromApp`, registers `.pdata` unwind
+  info via `RtlAddFunctionTable`, and executes `DllMain(DLL_PROCESS_ATTACH)`
+  inside SEH. Loads an 11 KB C++17 DLL in **`312 µs`**.
+- **`native` (`native_loadlibrary`):** Writes the `.dll` to
+  `TempState\modules\<name>.dll` and invokes `kernelbase.dll!LoadLibraryExW`
+  directly. Empirically verified working on retail Xbox Series X (`26100.9691`,
+  Dev Mode with `codeGeneration` + `runFullTrust`) in **`1.62 ms`**, giving full
+  OS loader support (TLS, native C++ EH, large Rust `cdylib` or STL binaries).
+
+See [`harness/examples/hello_probe.cpp`](../harness/examples/hello_probe.cpp)
+and [`harness/scripts/compile-module.ps1`](../harness/scripts/compile-module.ps1)
+for the 1-second compile-upload-run workflow.
 
 ---
 
@@ -206,7 +229,13 @@ python harness/mcp/xbox_probe_mcp.py memory-deep
 python harness/mcp/xbox_probe_mcp.py memory-pager --virtual-gb 16 --faults 1024
 python harness/mcp/xbox_probe_mcp.py packagemanager
 
-# 4. Control Device Portal (:11443) from the same CLI
+# 4. Run zero-rebuild Phase 2 dynamic execution (FFI, raw x64, compiled C++17 DLL)
+python harness/mcp/xbox_probe_mcp.py call --dll kernelbase.dll --export GetSystemInfo --args buf:64
+python harness/mcp/xbox_probe_mcp.py exec-x64 --hex "48b858424f582d583634488901c6410800498d8037030000c3" --u64-arg 0x1000
+python harness/mcp/xbox_probe_mcp.py compile-run --src harness/examples/hello_probe.cpp --input "series-x"
+python harness/mcp/xbox_probe_mcp.py compile-run --src harness/examples/hello_probe.cpp --mode native --input "native-loader"
+
+# 5. Control Device Portal (:11443) from the same CLI
 python harness/mcp/xbox_probe_mcp.py wdp-info
 python harness/mcp/xbox_probe_mcp.py wdp-screenshot --out out/xbox-hud.png
 python harness/mcp/xbox_probe_mcp.py wdp-processes

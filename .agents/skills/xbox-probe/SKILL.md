@@ -64,6 +64,10 @@ with `--host` / `--port`):
 | Outbound host:port probe | `python harness/mcp/xbox_probe_mcp.py connect --target-host 127.0.0.1 --target-port 11443` |
 | Walk PE exports / WinRT classes | `python harness/mcp/xbox_probe_mcp.py api --dump-exports kernelbase.dll --filter Alloc` |
 | D3D12 `CheckFeatureSupport` | `python harness/mcp/xbox_probe_mcp.py d3d12` |
+| Generic Win64 FFI call (no rebuild) | `python harness/mcp/xbox_probe_mcp.py call --dll kernelbase.dll --export GetSystemInfo --args buf:64` |
+| Dual-View RW/RX raw x64 micro-runner | `python harness/mcp/xbox_probe_mcp.py exec-x64 --hex "<hex>" --u64-arg 0x1000` |
+| Compile C/C++ + upload + run (<1 s) | `python harness/mcp/xbox_probe_mcp.py compile-run --src harness/examples/hello_probe.cpp --input "test"` |
+| Upload / run / list / unload DLL | `python harness/mcp/xbox_probe_mcp.py module-upload --name foo --dll foo.dll [--mode memory\|native]` / `module-run` / `module-list` / `module-unload` |
 | Console probe logs | `python harness/mcp/xbox_probe_mcp.py logs --since 0` |
 | Device Portal OS & Xbox info | `python harness/mcp/xbox_probe_mcp.py wdp-info` |
 | Installed packages (filtered) | `python harness/mcp/xbox_probe_mcp.py wdp-packages --filter Probe` |

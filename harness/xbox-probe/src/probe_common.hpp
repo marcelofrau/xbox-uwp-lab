@@ -52,5 +52,11 @@ std::string HandleNetworkLoopback();
 std::string HandleNetworkConnect(const std::string& body);
 std::string HandleApiProbe(const std::string& body);
 std::string HandleD3D12Probe();
+std::string HandleFfiCall(const std::string& body);
+std::string HandleExecX64(const std::string& body);
+std::string HandleModuleUpload(const std::string& query, const std::string& body);
+std::string HandleModuleRun(const std::string& body);
+std::string HandleModuleList();
+std::string HandleModuleUnload(const std::string& body);
 
 } // namespace xbprobe
