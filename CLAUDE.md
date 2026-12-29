@@ -58,15 +58,19 @@ hardware probe lab** for porting software to Xbox Series X|S in Developer Mode
     shipped with solved tile-launch kill (`58a476e`), XAudio2 DRC, dynarec, and
     HTTP `ProbeServer`.
 - **Phase 2 — ACTIVE:**
-  1. **Agent-Driven Xbox Probe Harness** ([docs/probe-harness.md](docs/probe-harness.md), `v0.1.0.6`):
+  1. **Agent-Driven Xbox Probe Harness** ([docs/probe-harness.md](docs/probe-harness.md), `v0.1.0.9`):
      Live Winsock2 HTTP/JSON probe (`:8765`), Direct2D TV HUD + `DisplayRequest`
-     keep-awake, and unified `:8765`/`:11443` CLI (`xbox_probe_mcp.py`). Already
-     characterized the retail Series X (`26100.9691`) 5,120 MB Hyper-V RAM
-     partition + transparent 8–16 GB VEH/ZRAM pager
-     ([docs/memory-architecture.md](docs/memory-architecture.md)), native
-     `PackageManager` `.msix` install without loopback/SSH
+     keep-awake, unified `:8765`/`:11443` CLI (`xbox_probe_mcp.py`), Phase 2
+     zero-rebuild Win64 FFI / Dual-View x64 / <1 s compiled DLL upload, and
+     vendored LZ4/zstd ZRAM v2 + IoRing benchmarks. Already characterized the
+     retail Series X (`26100.9691`) 5,120 MB Hyper-V RAM partition + proven
+     12 GB multi-threaded ZRAM v2 pager ([docs/memory-architecture.md](docs/memory-architecture.md)),
+     native `PackageManager` `.msix` install without loopback/SSH
      ([docs/native-package-management.md](docs/native-package-management.md)),
-     and 104 Device Portal endpoints ([docs/device-portal-api.md](docs/device-portal-api.md)).
+     104 Device Portal endpoints ([docs/device-portal-api.md](docs/device-portal-api.md)),
+     and the complete on-Xbox Store/Portal blueprint
+     ([docs/xbox-web-portal-blueprint.md](docs/xbox-web-portal-blueprint.md),
+     [docs/xb-vault-uwp-plan.md](docs/xb-vault-uwp-plan.md)).
   2. **[`mame-uwp`](docs/targets/mame.md)**: M0 `0.237` `SUBTARGET=arcade`
      bring-up (`1876 -> 8` errors left), then restore UWP OSD forward to `0.289`
      with Dual-View RW/RX DRC.
@@ -83,6 +87,7 @@ hardware probe lab** for porting software to Xbox Series X|S in Developer Mode
 | `docs/memory-architecture.md` | Retail Series X RAM internals: 5,120 MB GameOS partition, 1,024 MB `MapView` quota, GDDR6 vs NVMe bandwidth, transparent 8–16 GB VEH + ZRAM pager |
 | `docs/native-package-management.md` | 11-way loopback/IPC matrix & proven native `PackageManager` (`rescap:packageManagement`) standalone `.msix` store blueprint |
 | `docs/xbox-web-portal-blueprint.md` | Full On-Xbox Web Portal, Homebrew Store, File Manager & Live Telemetry Dashboard architecture (synthesizing `x-files-uwp`, `xb-homebrew-vault`, and `xbox-probe` + live Series X API measurements) |
+| `docs/xb-vault-uwp-plan.md` | Draft implementation plan (M0→M6) for writing `xb-homebrew-vault` natively on Xbox, referencing donor repositories with ~80% reusable code |
 | `docs/dynarec-jit.md` | W^X reality (`RX -> RW` fails!), Dual-View RW/RX mapping, arena sizing, emitter/TLB/SMC/RSP JIT lessons |
 | `docs/vulkan-dozen.md` | Vulkan 1.2 via `marcelofrau/mesa-uwp` (`vulkan_dzn.dll`), `SraKmd_arden` caps, DXIL/cache/barrier/D-35 fixes, rendering comparison |
 | `docs/rust-uwp.md` | Tier-3 `x86_64-uwp-windows-msvc` `staticlib` + `-Z build-std`, crate matrix, production pitfalls |
@@ -92,7 +97,9 @@ hardware probe lab** for porting software to Xbox Series X|S in Developer Mode
 | `docs/deploy.md` | Signing, `build_number.txt` WFP rule, `windows-2025` CI ZIPs, Device Portal `:11443`, HTTP probes |
 | `docs/probe-harness.md` | Xbox Dev Mode Probe Harness (`harness/`), HTTP `:8765`, CLI & workspace skill |
 | `docs/device-portal-api.md` | Live-verified Xbox Series X Device Portal (`:11443`) REST API map (104 routes) |
-| `docs/experiments/2026-12-29-series-x-baseline.md` | Retail Series X (`26100.9691`) baseline measurements (memory >5 GB, loopback/IPC, D3D12, PE/WinRT) |
+| `docs/experiments/2026-12-29-series-x-baseline.md` | Retail Series X (`26100.9691`) baseline & Phase 2 measurements (memory >5 GB, loopback/IPC, D3D12, PE/WinRT, FFI/x64/DLL upload) |
+| `docs/experiments/2026-12-29-memx-exploration.md` | Deep >5 GB memory exploration (VM census, dirty file views, placeholder alias dedup, unbuffered NVMe 2 GB/s, IoRing) |
+| `docs/experiments/2026-12-29-bench-stress-codec-zram.md` | Sustained 6-core CPU/RAM stress, LZ4/zstd codecs, IoRing reads, and proven 12 GB multi-threaded ZRAM v2 pager |
 | `docs/spikes/{sdl3,rust}.md` | Completed spike records (superseded by `Ymir` and `gopher64`) |
 | `docs/targets/{ymir,gopher64,mame}.md` | Port dossiers (`Ymir` shipped, `gopher64` shipped, `MAME` in progress) |
 | `scripts/provision-uwp.cmd` | Build Tools CLI provisioning script |

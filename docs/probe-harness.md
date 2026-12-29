@@ -1,6 +1,6 @@
 # Agent-Driven Xbox Dev Mode Probe Harness
 
-**Status: Phase 2 live & verified (`v0.1.0.7`) under [`harness/`](../harness/) on retail Xbox Series X (`OS 10.0.26100.9691`, Game Mode).**
+**Status: Phase 2 + ZRAM/Bench suite live & verified (`v0.1.0.9`) under [`harness/`](../harness/) on retail Xbox Series X (`OS 10.0.26100.9691`, Game Mode).**
 
 ## Motivation & What It Has Already Proven
 
@@ -24,22 +24,31 @@ paired with:
   that auto-bump `build_number.txt`, audit `dumpbin /imports` for Desktop CRT
   leaks, upload the `.msix`, and launch the newest installed version in ~30 s.
 
-Live runs on retail Xbox Series X produced four primary research documents:
+Live runs on retail Xbox Series X produced six primary research documents:
 
 1. [**docs/memory-architecture.md**](memory-architecture.md) — Exact 5,120 MB
-   GameOS hypervisor RAM partition proof, the `1,024 MB` simultaneous
-   `MapViewOfFileFromApp` quota, bandwidth hierarchy (16.1 GB/s GDDR6 -> 513 MB/s
-   NVMe), and a **proven transparent user-mode 8–16 GB VEH demand pager**
-   (`9.44–9.60 µs/fault`, 37 MB RAM peak) for ZRAM + NVMe WorkRAM expansion.
+   GameOS hypervisor RAM partition proof, file-backed vs. pagefile `MapView`
+   quotas, bandwidth hierarchy, and a **proven 12 GB transparent user-mode
+   VEH + LZ4 ZRAM pager** (`3.9 GB` peak RAM, 4 threads, 0 lost updates).
 2. [**docs/native-package-management.md**](native-package-management.md) —
    11-way loopback & local IPC matrix and the **native `PackageManager`
    breakthrough** (`rescap:packageManagement`): installing/uninstalling
    self-signed `.msix` packages directly from UWP with **zero loopback
    exemption and zero SSH**.
-3. [**docs/device-portal-api.md**](device-portal-api.md) — Live-mapped 104-route
+3. [**docs/xbox-web-portal-blueprint.md**](xbox-web-portal-blueprint.md) &
+   [**docs/xb-vault-uwp-plan.md**](xb-vault-uwp-plan.md) — Live-verified native
+   telemetry/graphing APIs (per-core CPU, VRAM, NVMe I/O, Network TX/RX) and
+   the phased implementation plan for an on-Xbox `xb-homebrew-vault` + Web
+   Portal unifying `x-files-uwp`, `xb-homebrew-vault`, and `xbox-probe`.
+4. [**docs/device-portal-api.md**](device-portal-api.md) — Live-mapped 104-route
    Xbox Device Portal (`:11443`) REST reference.
-4. [**docs/experiments/2026-12-29-series-x-baseline.md**](experiments/2026-12-29-series-x-baseline.md)
-   — Raw, verbatim retail Xbox Series X (`26100.9691`) measurement log.
+5. [**docs/experiments/2026-12-29-series-x-baseline.md**](experiments/2026-12-29-series-x-baseline.md)
+   — Raw, verbatim retail Xbox Series X (`26100.9691`) baseline + Phase 2 log.
+6. [**docs/experiments/2026-12-29-memx-exploration.md**](experiments/2026-12-29-memx-exploration.md) &
+   [**docs/experiments/2026-12-29-bench-stress-codec-zram.md**](experiments/2026-12-29-bench-stress-codec-zram.md)
+   — Deep >5 GB memory exploration, vendored LZ4 `1.10.0` / zstd `1.5.7`
+   benchmarks, `IoRing` 2.09 GB/s NVMe proof, 6-core CPU scaling, and
+   multi-threaded 12 GB ZRAM v2 pager validation.
 
 > [!IMPORTANT]
 > **Sanctioned Dev Mode scope only.** This harness characterizes legitimate UWP
@@ -140,6 +149,8 @@ Mutating/probe `POST` endpoints require header `X-Probe-Control: 1`.
 | `/api/probe/memory/cachesize` | `POST` | Measures the OS file-cache knee (`file_map` throughput from 128 MB to 4 GB with configurable private RAM pressure). |
 | `/api/probe/memory/deep` | `POST` | `ntdll!NtQuerySystemInformation(SystemBasicInformation)`, AWE, `SEC_RESERVE` 16 GB, `MEM_WRITE_WATCH`/`GetWriteWatch`, `MEM_DECOMMIT` reclamation, D3D12 heap limits. |
 | `/api/probe/memory/pager` | `POST` | Live **transparent user-mode VEH demand pager** across 8–16 GB flat VA (`AddVectoredExceptionHandler` + `MEM_COMMIT`/`MEM_DECOMMIT` LRU pool), measuring µs/fault and peak RAM. |
+| `/api/probe/memory/x` | `POST` | **v0.1.0.8+ (`probe_memx.cpp`):** Deep >5 GB probes (`vm` census, `commit` vs dirty file views & D3D12, `quota` by backing, `alias` 64 KB dedup, `compress` Rtl XPRESS, `io` unbuffered overlapped NVMe + IoRing caps). |
+| `/api/probe/bench` | `POST` | **v0.1.0.9 (`probe_bench.cpp` + vendored LZ4 1.10.0 / zstd 1.5.7):** Sustained 6-core CPU+RAM `stress`, `codec` benchmarks, `ioring` 2 GB/s reads, and end-to-end 12 GB `zram` / `zram2` (multi-thread placeholder pager) with live right-hand TV HUD progress. |
 | `/api/probe/network/adapters` | `GET` | WinRT `NetworkInformation::GetHostNames()` + `GetAdaptersAddresses` IPv4/IPv6 table. |
 | `/api/probe/network/loopback` | `POST` | Full 11-way loopback & local IPC matrix (TCP/UDP `127.0.0.1`/`::1`/own LAN IP, `AF_UNIX`, local Named Pipe, WinRT `StreamSocket`). |
 | `/api/probe/network/connect` | `POST` | Outbound TCP/UDP probe (`{"host": "...", "port": 11443, "proto": "tcp", "timeout_ms": 2000}`). |

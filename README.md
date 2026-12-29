@@ -47,10 +47,10 @@ flowchart LR
         MAME["In Progress
         MAME UWP (0.237 -> 0.289)
         docs/targets/mame.md"]
-        PROBE["Active: Agent Probe Harness (v0.1.0.7)
+        PROBE["Active: Agent Probe Harness (v0.1.0.9)
         HTTP :8765 + TV HUD + Device Portal CLI
         FFI / Dual-View x64 / Live DLL Upload
-        VEH 16 GB Pager • Native PackageManager
+        12 GB ZRAM v2 • IoRing 2 GB/s • PackageManager
         docs/probe-harness.md"]
     end
 
@@ -92,15 +92,17 @@ flowchart LR
     (`v2026.4.1.162`) — solved the Xbox tile-launch kill (ODS on libco stack +
     early `Activate`), XAudio2 DRC, x86 dynarec, and USB mouse identity research.
 - **Phase 2 — Active:**
-  - **[Agent-Driven Xbox Probe Harness](docs/probe-harness.md)** (`harness/`, `v0.1.0.7`) —
+  - **[Agent-Driven Xbox Probe Harness](docs/probe-harness.md)** (`harness/`, `v0.1.0.9`) —
     live Xbox Dev Mode UWP probe app (Winsock2 HTTP `:8765`, live Direct2D TV
     HUD + keep-awake, Device Portal `:11443` CLI, **zero-rebuild Win64 FFI,
     Dual-View x64 micro-runner & <1 s compiled C++/Rust DLL upload/execution**,
-    and workspace skill [`.agents/skills/xbox-probe/SKILL.md`](.agents/skills/xbox-probe/SKILL.md)).
-    Already proved the **[5,120 MB GameOS partition & transparent 8–16 GB VEH/ZRAM
-    WorkRAM architecture](docs/memory-architecture.md)** and **[native
+    vendored LZ4/zstd ZRAM v2 & IoRing benchmarks, and workspace skill
+    [`.agents/skills/xbox-probe/SKILL.md`](.agents/skills/xbox-probe/SKILL.md)).
+    Already proved a **[12 GB multi-threaded VEH + LZ4 ZRAM pager in ~3.9 GB RAM
+    with 2.09 GB/s IoRing NVMe](docs/memory-architecture.md)**, **[native
     `PackageManager` standalone `.msix` installation without loopback or
-    SSH](docs/native-package-management.md)** on retail Xbox Series X.
+    SSH](docs/native-package-management.md)**, and the full **[`xb-vault-uwp`
+    On-Xbox Store & Web Portal plan](docs/xb-vault-uwp-plan.md)** on retail Xbox Series X.
   - **[MAME UWP](docs/targets/mame.md)** — `0.237` M0 bring-up (`1876 -> 8`
     errors left), restoring official UWP OSD forward to `0.289`
     (`SUBTARGET=arcade`) with Dual-View RW/RX DRC.
@@ -131,6 +133,7 @@ flowchart LR
 | [**docs/memory-architecture.md**](docs/memory-architecture.md) | **Retail Series X (`26100.9691`) RAM internals** — 5,120 MB GameOS Hyper-V partition proof, 1,024 MB `MapView` cap, GDDR6 vs NVMe bandwidth, and **proven 8–16 GB transparent VEH + ZRAM WorkRAM pager** |
 | [**docs/native-package-management.md**](docs/native-package-management.md) | **Standalone Xbox UWP App Store blueprint** — 11-way loopback/IPC matrix and proven native `PackageManager` (`rescap:packageManagement`) `.msix` install/uninstall with **zero loopback & zero SSH** |
 | [**docs/xbox-web-portal-blueprint.md**](docs/xbox-web-portal-blueprint.md) | **On-Xbox Web Portal, Store & System Manager Blueprint** — live-verified native CPU/RAM/VRAM/IO/Net graphing APIs, `x-files-uwp` + `xb-homebrew-vault` + `xbox-probe` synthesis, sandbox boundaries & REST/WS spec |
+| [**docs/xb-vault-uwp-plan.md**](docs/xb-vault-uwp-plan.md) | **Draft Plan: `xb-vault-uwp` (On-Xbox `xb-homebrew-vault`)** — concrete M0→M6 roadmap referencing donor codebases (`xb-homebrew-vault`, `x-files-uwp`, `xbox-probe`, `uwp-xray-depot`, `xbox-game-vault`) with ~80% code reuse |
 | [**docs/dynarec-jit.md**](docs/dynarec-jit.md) | Retail Xbox W^X reality (`RX -> RW` fails!), Dual-View RW/RX section mapping, 256 MiB arena sizing, VR4300 + RSP emitter/TLB/SMC lessons |
 | [**docs/vulkan-dozen.md**](docs/vulkan-dozen.md) | Vulkan 1.2 via `marcelofrau/mesa-uwp` (`vulkan_dzn.dll`), `SraKmd_arden` caps, DXIL `readnone` fix, `WRITE_COMBINE` + `clflush`, D-35, build recipe & renderer matrix |
 | [**docs/rust-uwp.md**](docs/rust-uwp.md) | Production Tier-3 `x86_64-uwp-windows-msvc` `staticlib` (`-Z build-std=std,panic_abort`), crate compatibility matrix, build pitfalls |
@@ -144,9 +147,11 @@ flowchart LR
 
 | Document | Purpose |
 | --- | --- |
-| [**docs/probe-harness.md**](docs/probe-harness.md) | **Live (`v0.1.0.7`)** — Xbox Dev Mode Probe Harness (`harness/`), HTTP `:8765`, TV HUD, Device Portal CLI, **FFI / Dual-View x64 / <1 s compiled DLL upload**, & `.agents/skills/xbox-probe` |
+| [**docs/probe-harness.md**](docs/probe-harness.md) | **Live (`v0.1.0.9`)** — Xbox Dev Mode Probe Harness (`harness/`), HTTP `:8765`, TV HUD, Device Portal CLI, **FFI / Dual-View x64 / <1 s compiled DLL upload**, LZ4/zstd ZRAM v2 & IoRing bench, & `.agents/skills/xbox-probe` |
 | [**docs/device-portal-api.md**](docs/device-portal-api.md) | Live-mapped **Xbox Series X Device Portal (`:11443`) REST API** (104 routes, `DefaultUWPContentTypeToGame`, `/ext/screenshot`, `/api/registryeditor/*`) |
-| [**docs/experiments/2026-12-29-series-x-baseline.md**](docs/experiments/2026-12-29-series-x-baseline.md) | **Live Series X (`26100.9691`) raw experiment log** — 5,120 MB kernel proof, 1,024 MB `MapView` cap, 16 GB NVMe `file_map`, 8–16 GB VEH pager (`9.44 µs/fault`), native `PackageManager` install, 11-way loopback/IPC |
+| [**docs/experiments/2026-12-29-series-x-baseline.md**](docs/experiments/2026-12-29-series-x-baseline.md) | **Live Series X (`26100.9691`) baseline & Phase 2 log** — 5,120 MB kernel proof, 16 GB NVMe `file_map`, VEH pager, native `PackageManager`, 11-way loopback/IPC, FFI/x64/DLL upload |
+| [**docs/experiments/2026-12-29-memx-exploration.md**](docs/experiments/2026-12-29-memx-exploration.md) | **Beyond 5 GB `memory-x` exploration** — VM census, dirty file views at commit ceiling, 64 KB placeholder alias dedup, Rtl XPRESS codecs, 2 GB/s unbuffered NVMe & IoRing caps |
+| [**docs/experiments/2026-12-29-bench-stress-codec-zram.md**](docs/experiments/2026-12-29-bench-stress-codec-zram.md) | **Sustained load, LZ4/zstd & 12 GB ZRAM v2 pager proof** — 6-core CPU scaling (`35.6 GB/s` RAM), IoRing `2.09 GB/s`, file-backed vs pagefile view quotas, **12 GB guest RAM in ~3.9 GB (4 threads, 0 errors)** |
 | [**docs/goals.md**](docs/goals.md) | Phase 1 completed milestones and Phase 2 objectives |
 | [**docs/environment.md**](docs/environment.md) | Active personal desktop (`YODA`) + CI setup, production build traps, and historical corporate Build Tools licensing audit |
 | [**docs/install-guide.md**](docs/install-guide.md) | Step-by-step Visual Studio Build Tools CLI provisioning guide |
