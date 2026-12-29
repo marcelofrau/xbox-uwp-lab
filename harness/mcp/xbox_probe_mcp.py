@@ -391,15 +391,15 @@ def main() -> int:
         "health": ("xbox_health", {}),
         "system": ("xbox_system", {}),
         "memory-info": ("xbox_memory_info", {}),
-        "memory-limit": ("xbox_memory_limit", {"request_mb": args.mb}),
-        "memory-sweep": ("xbox_memory_sweep", {"mode": args.mode, "step_mb": args.step, "max_mb": args.max, "rolling_view": args.rolling_view, "path": args.path}),
+        "memory-limit": ("xbox_memory_limit", {"request_mb": getattr(args, "mb", 8192)}),
+        "memory-sweep": ("xbox_memory_sweep", {"mode": getattr(args, "mode", "commit_touched"), "step_mb": getattr(args, "step", 64), "max_mb": getattr(args, "max", 6144), "rolling_view": getattr(args, "rolling_view", False), "path": getattr(args, "path", "")}),
         "memory-apis": ("xbox_memory_apis", {}),
         "adapters": ("xbox_network_adapters", {}),
         "loopback": ("xbox_network_loopback", {}),
-        "connect": ("xbox_network_connect", {"target_host": args.target_host, "target_port": args.target_port, "proto": args.proto, "timeout_ms": args.timeout_ms}),
-        "api": ("xbox_api_probe", {"dll": args.dll, "exports": args.exports, "dump_exports": args.dump_exports, "filter": args.filter, "limit": args.limit, "winrt_classes": args.winrt}),
+        "connect": ("xbox_network_connect", {"target_host": getattr(args, "target_host", ""), "target_port": getattr(args, "target_port", 11443), "proto": getattr(args, "proto", "tcp"), "timeout_ms": getattr(args, "timeout_ms", 2000)}),
+        "api": ("xbox_api_probe", {"dll": getattr(args, "dll", ""), "exports": getattr(args, "exports", []), "dump_exports": getattr(args, "dump_exports", ""), "filter": getattr(args, "filter", ""), "limit": getattr(args, "limit", 200), "winrt_classes": getattr(args, "winrt", [])}),
         "d3d12": ("xbox_d3d12_caps", {}),
-        "logs": ("xbox_logs", {"since": args.since}),
+        "logs": ("xbox_logs", {"since": getattr(args, "since", 0)}),
     }
     tool, targs = mapping[args.cmd]
     result = dispatch_tool(tool, targs, args.host, args.port, args.wdp_port)
