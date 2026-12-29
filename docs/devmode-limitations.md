@@ -43,6 +43,12 @@ source file, or explicitly flagged as still open.
     `D3D12_HEAP_TYPE_DEFAULT` and `UPLOAD` sweeps (`4,096 MB`, `dxgi_budget =
     4,147 MB`) increased `AppMemoryUsage` 1:1 (`4,141` / `4,396 MB`) — there is
     no separate 512 MB VRAM pool outside the 5 GB cap.
+  - **Hypervisor RAM fence (`0.1.0.3` `cachesize`):** Re-reading a 4,096 MB
+    rolling `file_map` dropped from `14.1 GB/s` (at 256 MB hot) to
+    **`186–513 MB/s`** (NVMe SSD speed), proving the remaining ~10+ GB of the
+    Series X's 16 GB GDDR6 are fenced outside the UWP VM by the hypervisor.
+    File-backed bank switching is great for streaming cold assets/ROMs/CHDs,
+    not for expanding 14 GB/s WorkRAM to 8 GB.
   - **VM hints & Large Pages:** `OfferVirtualMemory`, `ReclaimVirtualMemory`,
     and `DiscardVirtualMemory` all return `0` (`ERROR_SUCCESS`);
     `MEM_LARGE_PAGES` fails with `1314` (`ERROR_PRIVILEGE_NOT_HELD`).

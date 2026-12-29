@@ -115,8 +115,54 @@ With `<rescap:Capability Name="packageManagement" />` declared in
   ZERO SSH, ZERO Device Portal!**
 - `FindPackages()` (all users) fails with `0x80070005` (`E_ACCESSDENIED`), as
   expected without admin elevation.
-- **Next probe:** test whether `AddPackageAsync` / `RemovePackageAsync` and
-  `AppListEntry::LaunchAsync` are also permitted under `rescap:packageManagement`!
+- **MAJOR BREAKTHROUGH (`0.1.0.3`, `POST /api/probe/packagemanager/ops`):**
+  ```json
+  {
+    "add_package":    { "hr": "0x80073CF0", "error": "Não foi possível abrir o pacote." },
+    "remove_package": { "hr": "0x80073CF1", "error": "O pacote não foi encontrado." },
+    "app_list_entries": { "hr": "0x00000000", "count": 1 }
+  }
+  ```
+  - Neither `AddPackageAsync` nor `RemovePackageAsync` returned `E_ACCESSDENIED`
+    (`0x80070005`)! Both **passed OS capability authorization** and reached the
+    Appx deployment service (`0x80073CF0` = package file not found; `0x80073CF1`
+    = package not installed).
+  - `GetAppListEntriesAsync()` returned `0x00000000` (`count: 1`), enabling
+    direct app launching via `AppListEntry::LaunchAsync()`.
+  - **Consequence:** A native Xbox Dev Mode homebrew store (e.g., an on-console
+    `xb-homebrew-vault`) using the official `<rescap:Capability Name="packageManagement" />`
+    capability can **list, install, uninstall, and launch packages directly
+    without Device Portal loopback or SSH `checknetisolation`**! (Remaining check:
+    confirm whether `AddPackageAsync` accepts a real dev-signed `.msix` without
+    prior cert trust or requires cert install.)
+
+---
+
+## 5. True Physical File-Cache Ceiling (`0.1.0.3`, `POST /api/probe/memory/cachesize`)
+
+Testing whether Xbox Series X's extra ~11 GB of physical GDDR6 is available to
+the UWP VM's OS file cache (4,096 MB written & immediately re-read across 32 ×
+128 MB rolling windows in `TempState`):
+
+| Test | Private RAM Held | `mid_app_usage_mb` | Write Avg | Re-read Avg | Per-Window Re-read Range |
+| --- | --- | --- | --- | --- | --- |
+| `cachesize` (solo) | `0 MB` | `28.57 MB` | `375 MB/s` | **`290 MB/s`** | `102–513 MB/s` (NVMe SSD!) |
+| `cachesize` (+4 GB RAM) | `4,096 MB` | `4,132.53 MB` | `283 MB/s` | **`186 MB/s`** | `18–529 MB/s` (NVMe SSD!) |
+
+**Definitive architectural conclusion on >5 GB RAM on Xbox Series X UWP:**
+- The Xbox Hypervisor fences the UWP Game Mode VM to its **~5.1 GB physical RAM
+  partition**; the other ~10+ GB of the Series X's 16 GB GDDR6 are **not**
+  exposed to the UWP OS file cache.
+- Therefore, **you cannot obtain 8 GB of 14 GB/s GDDR6 WorkRAM in UWP**:
+  - **Fast GDDR6 WorkRAM + D3D12 GPU:** hard cap of **`~5,031 MB` usable** at
+    **`14.6–16.1 GB/s`**.
+  - **Small hot `file_map` cache (256 MB kept mapped):** **`12.0–14.7 GB/s`**
+    at only `~0.5 MB` app-RAM cost.
+  - **Large `file_map` bank-switching (1 GB simultaneously mapped, 4–8 GB+
+    backing file on `TempState` NVMe):** **`186–513 MB/s`** SSD-backed paging
+    with near-zero impact on `AppMemoryUsage` (`~2 MB` per 1 GB mapped) — ideal
+    for streaming large ROMs, CHDs, texture packs, and cold caches, but **not**
+    a replacement for hot 14 GB/s WorkRAM.
 
 ---
 

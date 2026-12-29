@@ -56,6 +56,12 @@ if ($csrf) {
     $headers['Cookie'] = "CSRF-Token=$csrf"
 }
 
+# Stop any running instance cleanly before uploading a new build
+$mcpCli = Join-Path $labRoot 'harness\mcp\xbox_probe_mcp.py'
+if (Test-Path $mcpCli) {
+    & python $mcpCli wdp-stop --pfn XboxUwpLab.Probe 2>$null | Out-Null
+}
+
 Write-Host "Uploading $($msix.Name) ..."
 $fileName = [Uri]::EscapeDataString($msix.Name)
 $curlForm = @('-F', "file=@$($msix.FullName);filename=$($msix.Name)")
@@ -69,28 +75,20 @@ if ($uploadOut -notmatch 'HTTP_CODE:20[02]') {
     throw "Package upload failed: $uploadOut"
 }
 
-Write-Host "Waiting for install to complete ..."
+# Wait until InstalledPackages reflects the newly uploaded version
+$expectedVer = if ($msix.Name -match '_(\d+\.\d+\.\d+\.\d+)_') { $Matches[1] } else { '' }
+Write-Host "Waiting for install of $expectedVer to complete ..."
 for ($i = 0; $i -lt 60; $i++) {
     Start-Sleep -Seconds 1
-    try {
-        $st = Invoke-RestMethod -Uri "$baseUrl/api/app/packagemanager/state" -Headers $headers -SkipCertificateCheck
-        if ($st.PSObject.Properties['Success'] -and $st.Success -eq $true) { break }
-        if ($st.PSObject.Properties['Code'] -and $st.Code -ne 0) { throw "Install failed: Code=$($st.Code) Reason=$($st.Reason)" }
-    } catch {
-        if ($_.Exception.Message -match '404') { break }
-        throw
-    }
+    $pkgs = Invoke-RestMethod -Uri "$baseUrl/api/app/packagemanager/packages" -Headers $headers -SkipCertificateCheck
+    $matched = $pkgs.InstalledPackages | Where-Object {
+        $_.PackageFamilyName -like 'XboxUwpLab.Probe*' -and (-not $expectedVer -or $_.PackageFullName -like "*_${expectedVer}_*")
+    } | Select-Object -First 1
+    if ($matched) { break }
 }
 
-$pkgs = Invoke-RestMethod -Uri "$baseUrl/api/app/packagemanager/packages" -Headers $headers -SkipCertificateCheck
-$pkg = $pkgs.InstalledPackages | Where-Object { $_.PackageFamilyName -like 'XboxUwpLab.Probe*' } | Select-Object -First 1
-if (-not $pkg) { throw "XboxUwpLab.Probe not found in InstalledPackages after install." }
-
-$aumidB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pkg.PackageRelativeId))
-$pfnB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pkg.PackageFullName))
-Write-Host "Launching $($pkg.PackageRelativeId) (FullName=$($pkg.PackageFullName)) ..."
-Invoke-RestMethod -Method Post -Uri "$baseUrl/api/taskmanager/app?appid=$([Uri]::EscapeDataString($aumidB64))&package=$([Uri]::EscapeDataString($pfnB64))" `
-    -Headers $headers -SkipCertificateCheck | Out-Null
+Write-Host "Launching newest XboxUwpLab.Probe ..."
+& python $mcpCli wdp-launch --pfn XboxUwpLab.Probe | Out-Null
 
 if (-not $SkipWaitHealth) {
     Write-Host "Waiting for http://${XboxIp}:${ProbePort}/api/health ..."

@@ -161,11 +161,20 @@ def wdp_action(cmd: str, host: str, wdp_port: int, args: dict[str, Any]) -> dict
         st, d = _wdp_request(host, wdp_port, "GET", "/api/app/packagemanager/packages")
         if st != 200 or not isinstance(d, dict):
             return {"http_status": st, "data": d}
-        pkg = next(
-            (p for p in d.get("InstalledPackages", [])
-             if needle in (p.get("PackageFamilyName", "") + p.get("PackageFullName", "") + p.get("Name", "")).lower()),
-            None,
+        matches = [
+            p for p in d.get("InstalledPackages", [])
+            if needle in (p.get("PackageFamilyName", "") + p.get("PackageFullName", "") + p.get("Name", "")).lower()
+        ]
+        matches.sort(
+            key=lambda p: (
+                int((p.get("Version") or {}).get("Major", 0)),
+                int((p.get("Version") or {}).get("Minor", 0)),
+                int((p.get("Version") or {}).get("Build", 0)),
+                int((p.get("Version") or {}).get("Revision", 0)),
+            ),
+            reverse=True,
         )
+        pkg = matches[0] if matches else None
         if not pkg:
             return {"http_status": 404, "error": f"No installed package matched '{needle}'"}
         pfn_b64 = base64.b64encode(pkg["PackageFullName"].encode()).decode()
@@ -278,8 +287,12 @@ def dispatch_tool(name: str, args: dict[str, Any], default_host: str, default_po
         return call_xbox(host, port, "POST", "/api/probe/memory/apis", {})
     if name == "xbox_memory_combined":
         return call_xbox(host, port, "POST", "/api/probe/memory/combined", args, timeout=180.0)
+    if name == "xbox_memory_cachesize":
+        return call_xbox(host, port, "POST", "/api/probe/memory/cachesize", args, timeout=180.0)
     if name == "xbox_packagemanager":
         return call_xbox(host, port, "POST", "/api/probe/packagemanager", {})
+    if name == "xbox_packagemanager_ops":
+        return call_xbox(host, port, "POST", "/api/probe/packagemanager/ops", {})
     if name == "xbox_network_adapters":
         return call_xbox(host, port, "GET", "/api/probe/network/adapters")
     if name == "xbox_network_loopback":
@@ -358,7 +371,12 @@ def main() -> int:
     mc.add_argument("--d3d-step-mb", type=int, default=64)
     mc.add_argument("--bench-mb", type=int, default=256)
     mc.add_argument("--d3d-solo", action="store_true")
+    cs = sub.add_parser("memory-cachesize")
+    cs.add_argument("--private-mb", type=int, default=0)
+    cs.add_argument("--total-mb", type=int, default=4096)
+    cs.add_argument("--step-mb", type=int, default=128)
     sub.add_parser("packagemanager")
+    sub.add_parser("packagemanager-ops")
     sub.add_parser("adapters")
     sub.add_parser("loopback")
     nc = sub.add_parser("connect")
@@ -414,7 +432,13 @@ def main() -> int:
             "bench_mb": getattr(args, "bench_mb", 256),
             "d3d_solo": getattr(args, "d3d_solo", False),
         }),
+        "memory-cachesize": ("xbox_memory_cachesize", {
+            "private_mb": getattr(args, "private_mb", 0),
+            "total_mb": getattr(args, "total_mb", 4096),
+            "step_mb": getattr(args, "step_mb", 128),
+        }),
         "packagemanager": ("xbox_packagemanager", {}),
+        "packagemanager-ops": ("xbox_packagemanager_ops", {}),
         "adapters": ("xbox_network_adapters", {}),
         "loopback": ("xbox_network_loopback", {}),
         "connect": ("xbox_network_connect", {"target_host": getattr(args, "target_host", ""), "target_port": getattr(args, "target_port", 11443), "proto": getattr(args, "proto", "tcp"), "timeout_ms": getattr(args, "timeout_ms", 2000)}),

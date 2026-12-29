@@ -245,8 +245,12 @@ void HttpProbeServer::HandleClient(uintptr_t client_sock) {
             ctx->response = HandleMemoryApis();
         } else if (ctx->path == "/api/probe/memory/combined") {
             ctx->response = HandleMemoryCombined(ctx->body);
+        } else if (ctx->path == "/api/probe/memory/cachesize") {
+            ctx->response = HandleMemoryCacheSize(ctx->body);
         } else if (ctx->path == "/api/probe/packagemanager") {
             ctx->response = HandlePackageManagerProbe();
+        } else if (ctx->path == "/api/probe/packagemanager/ops") {
+            ctx->response = HandlePackageManagerOpsProbe();
         } else if (ctx->path == "/api/probe/network/adapters") {
             ctx->response = HandleNetworkAdapters();
         } else if (ctx->path == "/api/probe/network/loopback") {

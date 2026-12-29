@@ -755,4 +755,111 @@ std::string HandleMemoryCombined(const std::string& body) {
     return os.str();
 }
 
+std::string HandleMemoryCacheSize(const std::string& body) {
+    // Measures how much physical RAM the Xbox OS file cache actually gives a rolling file_map!
+    // Holds `private_mb` of private RAM, writes `total_mb` across 128 MB rolling windows,
+    // then immediately re-reads from window 0 -> N and reports MB/s per window!
+    // ~10-15 GB/s = STILL IN PHYSICAL RAM; ~1-3 GB/s = EVICTED TO NVME SSD!
+    int64_t private_mb = JsonGetInt(body, "private_mb", 0);
+    int64_t total_mb = JsonGetInt(body, "total_mb", 4096);
+    int64_t step_mb = JsonGetInt(body, "step_mb", 128);
+    if (step_mb < 64) step_mb = 64;
+    if (step_mb > 256) step_mb = 256;
+    if (total_mb < step_mb) total_mb = step_mb;
+    if (total_mb > 8192) total_mb = 8192;
+
+    std::vector<void*> priv_ptrs;
+    uint64_t priv_held = 0;
+    const size_t pchunk = 128ULL * 1024ULL * 1024ULL;
+    for (int64_t m = 0; m < private_mb; m += 128) {
+        void* p = VirtualAllocFromApp(nullptr, pchunk, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!p) break;
+        TouchRegion(p, pchunk, 4096);
+        priv_ptrs.push_back(p);
+        priv_held += 128;
+    }
+
+    auto paths = UwpGetPaths();
+    std::wstring fpath = Utf8ToWide(paths.temp_folder + "\\xbprobe_cachesize.bin");
+    const uint64_t total_bytes = static_cast<uint64_t>(total_mb) * 1024ULL * 1024ULL;
+    const size_t step_bytes = static_cast<size_t>(step_mb) * 1024ULL * 1024ULL;
+    const size_t num_steps = static_cast<size_t>(total_mb / step_mb);
+
+    HANDLE hf = CreateFile2FromAppW(fpath.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE, CREATE_ALWAYS, nullptr);
+    if (hf == INVALID_HANDLE_VALUE) {
+        for (void* p : priv_ptrs) VirtualFree(p, 0, MEM_RELEASE);
+        return "{\"ok\":false,\"stage\":\"CreateFile2FromAppW\",\"err\":" + std::to_string(GetLastError()) + "}";
+    }
+    LARGE_INTEGER sz{}; sz.QuadPart = static_cast<LONGLONG>(total_bytes);
+    if (!SetFilePointerEx(hf, sz, nullptr, FILE_BEGIN) || !SetEndOfFile(hf)) {
+        DWORD err = GetLastError();
+        CloseHandle(hf); DeleteFileFromAppW(fpath.c_str());
+        for (void* p : priv_ptrs) VirtualFree(p, 0, MEM_RELEASE);
+        return "{\"ok\":false,\"stage\":\"SetEndOfFile\",\"err\":" + std::to_string(err) + "}";
+    }
+    HANDLE hm = CreateFileMappingFromApp(hf, nullptr, PAGE_READWRITE, total_bytes, nullptr);
+    if (!hm) {
+        DWORD err = GetLastError();
+        CloseHandle(hf); DeleteFileFromAppW(fpath.c_str());
+        for (void* p : priv_ptrs) VirtualFree(p, 0, MEM_RELEASE);
+        return "{\"ok\":false,\"stage\":\"CreateFileMappingFromApp\",\"err\":" + std::to_string(err) + "}";
+    }
+
+    // Pass 1: Write every 64-bit word across all windows (0 .. total_mb)
+    double t_w0 = QpcNowUs();
+    for (size_t i = 0; i < num_steps; ++i) {
+        void* v = MapViewOfFileFromApp(hm, FILE_MAP_READ | FILE_MAP_WRITE, static_cast<uint64_t>(i) * step_bytes, step_bytes);
+        if (!v) break;
+        auto* p = static_cast<uint64_t*>(v);
+        size_t n = step_bytes / sizeof(uint64_t);
+        uint64_t tag = static_cast<uint64_t>(i + 1) << 40;
+        for (size_t j = 0; j < n; ++j) p[j] = tag | j;
+        UnmapViewOfFile(v);
+    }
+    double write_total_s = (QpcNowUs() - t_w0) / 1e6;
+    auto mid_mem = UwpGetMemoryStats();
+
+    // Pass 2: Re-read from window 0 (oldest!) -> num_steps-1 (newest!), measuring MB/s per window!
+    std::vector<double> reread_mbs;
+    reread_mbs.reserve(num_steps);
+    uint64_t sink = 0;
+    double t_r0 = QpcNowUs();
+    for (size_t i = 0; i < num_steps; ++i) {
+        double tw0 = QpcNowUs();
+        void* v = MapViewOfFileFromApp(hm, FILE_MAP_READ, static_cast<uint64_t>(i) * step_bytes, step_bytes);
+        if (!v) { reread_mbs.push_back(-1.0); continue; }
+        auto* p = static_cast<const uint64_t*>(v);
+        size_t n = step_bytes / sizeof(uint64_t);
+        uint64_t acc = 0;
+        for (size_t j = 0; j < n; ++j) acc += p[j];
+        sink ^= acc;
+        UnmapViewOfFile(v);
+        double dt_s = (QpcNowUs() - tw0) / 1e6;
+        reread_mbs.push_back(dt_s > 0 ? (static_cast<double>(step_mb) / dt_s) : 0.0);
+    }
+    double reread_total_s = (QpcNowUs() - t_r0) / 1e6;
+
+    CloseHandle(hm);
+    CloseHandle(hf);
+    DeleteFileFromAppW(fpath.c_str());
+    for (void* p : priv_ptrs) VirtualFree(p, 0, MEM_RELEASE);
+
+    std::ostringstream os;
+    os << "{\"ok\":true,\"private_held_mb\":" << priv_held
+       << ",\"total_file_mb\":" << total_mb
+       << ",\"step_mb\":" << step_mb
+       << ",\"mid_app_usage_mb\":" << ToMb(mid_mem.usage_bytes)
+       << ",\"write_avg_mbs\":" << (write_total_s > 0 ? (static_cast<double>(total_mb) / write_total_s) : 0.0)
+       << ",\"reread_avg_mbs\":" << (reread_total_s > 0 ? (static_cast<double>(total_mb) / reread_total_s) : 0.0)
+       << ",\"checksum\":" << (sink & 0xFFFF)
+       << ",\"reread_window_mbs\":[";
+    for (size_t i = 0; i < reread_mbs.size(); ++i) {
+        if (i > 0) os << ',';
+        os << static_cast<int>(reread_mbs[i]);
+    }
+    os << "]}";
+    return os.str();
+}
+
 } // namespace xbprobe

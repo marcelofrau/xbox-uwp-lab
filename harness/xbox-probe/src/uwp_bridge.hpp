@@ -62,6 +62,17 @@ struct PackageManagerProbeResult {
     std::string detail;
 };
 
+struct PackageManagerOpsResult {
+    int32_t add_hr = 0;
+    int32_t add_ext_hr = 0;
+    std::string add_error;
+    int32_t remove_hr = 0;
+    int32_t remove_ext_hr = 0;
+    std::string remove_error;
+    uint32_t launchable_entries = 0;
+    int32_t entries_hr = 0;
+};
+
 // Implemented in main.cpp (/ZW) and called from standard C++17 probe modules.
 UwpMemoryStats UwpGetMemoryStats();
 bool UwpTrySetMemoryLimit(uint64_t requested_bytes, uint64_t* before_bytes, uint64_t* after_bytes);
@@ -70,6 +81,7 @@ UwpSystemMeta UwpGetSystemMeta();
 std::vector<UwpHostEntry> UwpGetHostNames();
 WinRtSocketResult UwpTestWinRtStreamSocket(const std::string& connect_host);
 PackageManagerProbeResult UwpProbePackageManager();
+PackageManagerOpsResult UwpProbePackageManagerOps();
 void UwpNotifyProbeActivity();
 
 } // namespace xbprobe

@@ -227,6 +227,63 @@ PackageManagerProbeResult UwpProbePackageManager() {
     return r;
 }
 
+PackageManagerOpsResult UwpProbePackageManagerOps() {
+    PackageManagerOpsResult r{};
+    try {
+        auto pm = ref new Windows::Management::Deployment::PackageManager();
+        auto paths = UwpGetPaths();
+
+        // 1. Dry-run AddPackageAsync with a nonexistent local file URI:
+        //    0x80070005 (E_ACCESSDENIED) = OS blocks AddPackageAsync;
+        //    0x80070002 / 0x80070003 (FILE_NOT_FOUND) = OS authorized AddPackageAsync!
+        try {
+            std::wstring dummy = Utf8ToWide("file:///" + paths.temp_folder + "/__xbprobe_nonexistent__.msix");
+            for (auto& ch : dummy) if (ch == L'\\') ch = L'/';
+            auto uri = ref new Windows::Foundation::Uri(ref new String(dummy.c_str()));
+            auto op = pm->AddPackageAsync(uri, nullptr, Windows::Management::Deployment::DeploymentOptions::None);
+            auto res = concurrency::create_task(op).get();
+            r.add_hr = 0;
+            if (res != nullptr) {
+                r.add_ext_hr = res->ExtendedErrorCode.Value;
+                r.add_error = PlatformStringToUtf8(res->ErrorText);
+            }
+        } catch (Exception^ ex) {
+            r.add_hr = ex->HResult;
+            r.add_error = PlatformStringToUtf8(ex->Message);
+        }
+
+        // 2. Dry-run RemovePackageAsync with a nonexistent PackageFullName:
+        //    0x80070005 = blocked; 0x80073CF1 (PACKAGE_NOT_FOUND) / 0x80070057 = authorized!
+        try {
+            auto op = pm->RemovePackageAsync(L"XboxUwpLab.NonExistent_0.0.0.1_x64__0000000000000");
+            auto res = concurrency::create_task(op).get();
+            r.remove_hr = 0;
+            if (res != nullptr) {
+                r.remove_ext_hr = res->ExtendedErrorCode.Value;
+                r.remove_error = PlatformStringToUtf8(res->ErrorText);
+            }
+        } catch (Exception^ ex) {
+            r.remove_hr = ex->HResult;
+            r.remove_error = PlatformStringToUtf8(ex->Message);
+        }
+
+        // 3. Check GetAppListEntriesAsync() on own package (AppListEntry::LaunchAsync capability)
+        try {
+            auto entries = concurrency::create_task(Package::Current->GetAppListEntriesAsync()).get();
+            r.entries_hr = 0;
+            r.launchable_entries = entries->Size;
+        } catch (Exception^ ex) {
+            r.entries_hr = ex->HResult;
+        }
+    } catch (Exception^ ex) {
+        r.add_hr = ex->HResult;
+        r.add_error = PlatformStringToUtf8(ex->Message);
+    } catch (...) {
+        r.add_error = "unknown_cpp_exception";
+    }
+    return r;
+}
+
 } // namespace xbprobe
 
 ref class ProbeApp sealed : public IFrameworkView {

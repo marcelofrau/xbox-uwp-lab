@@ -165,4 +165,19 @@ std::string HandlePackageManagerProbe() {
     return os.str();
 }
 
+std::string HandlePackageManagerOpsProbe() {
+    auto r = UwpProbePackageManagerOps();
+    std::ostringstream os;
+    os << "{\"ok\":true"
+       << ",\"add_package\":{\"hr\":\"" << HexU32(static_cast<uint32_t>(r.add_hr)) << "\""
+       << ",\"ext_hr\":\"" << HexU32(static_cast<uint32_t>(r.add_ext_hr)) << "\""
+       << ",\"error\":\"" << JsonEscape(r.add_error) << "\"}"
+       << ",\"remove_package\":{\"hr\":\"" << HexU32(static_cast<uint32_t>(r.remove_hr)) << "\""
+       << ",\"ext_hr\":\"" << HexU32(static_cast<uint32_t>(r.remove_ext_hr)) << "\""
+       << ",\"error\":\"" << JsonEscape(r.remove_error) << "\"}"
+       << ",\"app_list_entries\":{\"hr\":\"" << HexU32(static_cast<uint32_t>(r.entries_hr)) << "\""
+       << ",\"count\":" << r.launchable_entries << "}}";
+    return os.str();
+}
+
 } // namespace xbprobe
