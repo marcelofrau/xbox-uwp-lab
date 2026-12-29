@@ -137,3 +137,7 @@ network isolation boundary measured on retail Xbox Series X (`26100.9691`):
 - **When you only need an App Store (list / install / update / uninstall /
   launch):** skip Device Portal and loopback entirely — use native
   **`Windows.Management.Deployment.PackageManager` + `rescap:packageManagement`**!
+  For the complete architecture combining this with live CPU/RAM/VRAM/IO/Net
+  telemetry graphs, `x-files-uwp` file management, `xb-homebrew-vault` catalog
+  resolution, and `xbox-probe` tooling, see
+  [docs/xbox-web-portal-blueprint.md](xbox-web-portal-blueprint.md).

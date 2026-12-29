@@ -82,6 +82,7 @@ hardware probe lab** for porting software to Xbox Series X|S in Developer Mode
 | `docs/devmode-limitations.md` | Retail-verified Xbox Dev Mode limits (RAM, stack, tile-launch kill, audio, display, input/mouse, optical CD, CRT) |
 | `docs/memory-architecture.md` | Retail Series X RAM internals: 5,120 MB GameOS partition, 1,024 MB `MapView` quota, GDDR6 vs NVMe bandwidth, transparent 8–16 GB VEH + ZRAM pager |
 | `docs/native-package-management.md` | 11-way loopback/IPC matrix & proven native `PackageManager` (`rescap:packageManagement`) standalone `.msix` store blueprint |
+| `docs/xbox-web-portal-blueprint.md` | Full On-Xbox Web Portal, Homebrew Store, File Manager & Live Telemetry Dashboard architecture (synthesizing `x-files-uwp`, `xb-homebrew-vault`, and `xbox-probe` + live Series X API measurements) |
 | `docs/dynarec-jit.md` | W^X reality (`RX -> RW` fails!), Dual-View RW/RX mapping, arena sizing, emitter/TLB/SMC/RSP JIT lessons |
 | `docs/vulkan-dozen.md` | Vulkan 1.2 via `marcelofrau/mesa-uwp` (`vulkan_dzn.dll`), `SraKmd_arden` caps, DXIL/cache/barrier/D-35 fixes, rendering comparison |
 | `docs/rust-uwp.md` | Tier-3 `x86_64-uwp-windows-msvc` `staticlib` + `-Z build-std`, crate matrix, production pitfalls |

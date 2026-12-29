@@ -130,6 +130,7 @@ flowchart LR
 | --- | --- |
 | [**docs/memory-architecture.md**](docs/memory-architecture.md) | **Retail Series X (`26100.9691`) RAM internals** — 5,120 MB GameOS Hyper-V partition proof, 1,024 MB `MapView` cap, GDDR6 vs NVMe bandwidth, and **proven 8–16 GB transparent VEH + ZRAM WorkRAM pager** |
 | [**docs/native-package-management.md**](docs/native-package-management.md) | **Standalone Xbox UWP App Store blueprint** — 11-way loopback/IPC matrix and proven native `PackageManager` (`rescap:packageManagement`) `.msix` install/uninstall with **zero loopback & zero SSH** |
+| [**docs/xbox-web-portal-blueprint.md**](docs/xbox-web-portal-blueprint.md) | **On-Xbox Web Portal, Store & System Manager Blueprint** — live-verified native CPU/RAM/VRAM/IO/Net graphing APIs, `x-files-uwp` + `xb-homebrew-vault` + `xbox-probe` synthesis, sandbox boundaries & REST/WS spec |
 | [**docs/dynarec-jit.md**](docs/dynarec-jit.md) | Retail Xbox W^X reality (`RX -> RW` fails!), Dual-View RW/RX section mapping, 256 MiB arena sizing, VR4300 + RSP emitter/TLB/SMC lessons |
 | [**docs/vulkan-dozen.md**](docs/vulkan-dozen.md) | Vulkan 1.2 via `marcelofrau/mesa-uwp` (`vulkan_dzn.dll`), `SraKmd_arden` caps, DXIL `readnone` fix, `WRITE_COMBINE` + `clflush`, D-35, build recipe & renderer matrix |
 | [**docs/rust-uwp.md**](docs/rust-uwp.md) | Production Tier-3 `x86_64-uwp-windows-msvc` `staticlib` (`-Z build-std=std,panic_abort`), crate compatibility matrix, build pitfalls |
