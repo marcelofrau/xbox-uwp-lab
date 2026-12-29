@@ -58,11 +58,15 @@ hardware probe lab** for porting software to Xbox Series X|S in Developer Mode
     shipped with solved tile-launch kill (`58a476e`), XAudio2 DRC, dynarec, and
     HTTP `ProbeServer`.
 - **Phase 2 — ACTIVE:**
-  1. **Agent-Driven Xbox Probe Harness** ([docs/probe-harness.md](docs/probe-harness.md)):
-     Winsock2 HTTP/JSON probe (`:8765`) + Lua 5.4 dynamic script runner +
-     `xbox-probe-mcp` bridge to empirically test remaining open platform
-     questions (`VirtualAlloc2FromApp` placeholders, `GameInput` mouse, full
-     D3D12 `OPTIONS` sweep, max Dual-View section size, WinRT class catalog).
+  1. **Agent-Driven Xbox Probe Harness** ([docs/probe-harness.md](docs/probe-harness.md), `v0.1.0.6`):
+     Live Winsock2 HTTP/JSON probe (`:8765`), Direct2D TV HUD + `DisplayRequest`
+     keep-awake, and unified `:8765`/`:11443` CLI (`xbox_probe_mcp.py`). Already
+     characterized the retail Series X (`26100.9691`) 5,120 MB Hyper-V RAM
+     partition + transparent 8–16 GB VEH/ZRAM pager
+     ([docs/memory-architecture.md](docs/memory-architecture.md)), native
+     `PackageManager` `.msix` install without loopback/SSH
+     ([docs/native-package-management.md](docs/native-package-management.md)),
+     and 104 Device Portal endpoints ([docs/device-portal-api.md](docs/device-portal-api.md)).
   2. **[`mame-uwp`](docs/targets/mame.md)**: M0 `0.237` `SUBTARGET=arcade`
      bring-up (`1876 -> 8` errors left), then restore UWP OSD forward to `0.289`
      with Dual-View RW/RX DRC.
@@ -76,6 +80,8 @@ hardware probe lab** for porting software to Xbox Series X|S in Developer Mode
 | `docs/environment.md` | Active `YODA` + CI setup, production build traps, historical `W11-4NSYSB4` SAM/licensing audit |
 | `docs/install-guide.md` | Step-by-step Build Tools CLI provisioning guide |
 | `docs/devmode-limitations.md` | Retail-verified Xbox Dev Mode limits (RAM, stack, tile-launch kill, audio, display, input/mouse, optical CD, CRT) |
+| `docs/memory-architecture.md` | Retail Series X RAM internals: 5,120 MB GameOS partition, 1,024 MB `MapView` quota, GDDR6 vs NVMe bandwidth, transparent 8–16 GB VEH + ZRAM pager |
+| `docs/native-package-management.md` | 11-way loopback/IPC matrix & proven native `PackageManager` (`rescap:packageManagement`) standalone `.msix` store blueprint |
 | `docs/dynarec-jit.md` | W^X reality (`RX -> RW` fails!), Dual-View RW/RX mapping, arena sizing, emitter/TLB/SMC/RSP JIT lessons |
 | `docs/vulkan-dozen.md` | Vulkan 1.2 via `marcelofrau/mesa-uwp` (`vulkan_dzn.dll`), `SraKmd_arden` caps, DXIL/cache/barrier/D-35 fixes, rendering comparison |
 | `docs/rust-uwp.md` | Tier-3 `x86_64-uwp-windows-msvc` `staticlib` + `-Z build-std`, crate matrix, production pitfalls |

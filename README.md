@@ -47,8 +47,9 @@ flowchart LR
         MAME["In Progress
         MAME UWP (0.237 -> 0.289)
         docs/targets/mame.md"]
-        PROBE["Next: Agent Probe Harness
-        HTTP :8765 + Lua 5.4 + MCP Bridge
+        PROBE["Active: Agent Probe Harness (v0.1.0.6)
+        HTTP :8765 + TV HUD + Device Portal CLI
+        VEH 16 GB Pager • Native PackageManager
         docs/probe-harness.md"]
     end
 
@@ -90,13 +91,14 @@ flowchart LR
     (`v2026.4.1.162`) — solved the Xbox tile-launch kill (ODS on libco stack +
     early `Activate`), XAudio2 DRC, x86 dynarec, and USB mouse identity research.
 - **Phase 2 — Active:**
-  - **[Agent-Driven Xbox Probe Harness](docs/probe-harness.md)** (`harness/`) —
-    lightweight Xbox Dev Mode UWP probe app (Winsock2 HTTP `:8765`, SEH-guarded
-    probes for **>5 GB memory exploration**, **loopback/local IPC matrix**, PE
-    exports, WinRT classes, and D3D12 caps), workspace skill
-    ([`.agents/skills/xbox-probe/SKILL.md`](.agents/skills/xbox-probe/SKILL.md)),
-    and zero-dep Python CLI / optional MCP bridge
-    ([`xbox_probe_mcp.py`](harness/mcp/xbox_probe_mcp.py)).
+  - **[Agent-Driven Xbox Probe Harness](docs/probe-harness.md)** (`harness/`, `v0.1.0.6`) —
+    live Xbox Dev Mode UWP probe app (Winsock2 HTTP `:8765`, live Direct2D TV
+    HUD + keep-awake, Device Portal `:11443` CLI, workspace skill
+    [`.agents/skills/xbox-probe/SKILL.md`](.agents/skills/xbox-probe/SKILL.md)).
+    Already proved the **[5,120 MB GameOS partition & transparent 8–16 GB VEH/ZRAM
+    WorkRAM architecture](docs/memory-architecture.md)** and **[native
+    `PackageManager` standalone `.msix` installation without loopback or
+    SSH](docs/native-package-management.md)** on retail Xbox Series X.
   - **[MAME UWP](docs/targets/mame.md)** — `0.237` M0 bring-up (`1876 -> 8`
     errors left), restoring official UWP OSD forward to `0.289`
     (`SUBTARGET=arcade`) with Dual-View RW/RX DRC.
@@ -124,6 +126,8 @@ flowchart LR
 
 | Document | Purpose |
 | --- | --- |
+| [**docs/memory-architecture.md**](docs/memory-architecture.md) | **Retail Series X (`26100.9691`) RAM internals** — 5,120 MB GameOS Hyper-V partition proof, 1,024 MB `MapView` cap, GDDR6 vs NVMe bandwidth, and **proven 8–16 GB transparent VEH + ZRAM WorkRAM pager** |
+| [**docs/native-package-management.md**](docs/native-package-management.md) | **Standalone Xbox UWP App Store blueprint** — 11-way loopback/IPC matrix and proven native `PackageManager` (`rescap:packageManagement`) `.msix` install/uninstall with **zero loopback & zero SSH** |
 | [**docs/dynarec-jit.md**](docs/dynarec-jit.md) | Retail Xbox W^X reality (`RX -> RW` fails!), Dual-View RW/RX section mapping, 256 MiB arena sizing, VR4300 + RSP emitter/TLB/SMC lessons |
 | [**docs/vulkan-dozen.md**](docs/vulkan-dozen.md) | Vulkan 1.2 via `marcelofrau/mesa-uwp` (`vulkan_dzn.dll`), `SraKmd_arden` caps, DXIL `readnone` fix, `WRITE_COMBINE` + `clflush`, D-35, build recipe & renderer matrix |
 | [**docs/rust-uwp.md**](docs/rust-uwp.md) | Production Tier-3 `x86_64-uwp-windows-msvc` `staticlib` (`-Z build-std=std,panic_abort`), crate compatibility matrix, build pitfalls |
@@ -137,9 +141,9 @@ flowchart LR
 
 | Document | Purpose |
 | --- | --- |
-| [**docs/probe-harness.md**](docs/probe-harness.md) | **Implemented** — Xbox Dev Mode Probe Harness (`harness/`), HTTP `:8765`, Device Portal CLI & `.agents/skills/xbox-probe` skill |
+| [**docs/probe-harness.md**](docs/probe-harness.md) | **Live (`v0.1.0.6`)** — Xbox Dev Mode Probe Harness (`harness/`), HTTP `:8765`, live Direct2D TV HUD, Device Portal CLI, arbitrary code execution & `.agents/skills/xbox-probe` |
 | [**docs/device-portal-api.md**](docs/device-portal-api.md) | Live-mapped **Xbox Series X Device Portal (`:11443`) REST API** (104 routes, `DefaultUWPContentTypeToGame`, `/ext/screenshot`, `/api/registryeditor/*`) |
-| [**docs/experiments/2026-12-29-series-x-baseline.md**](docs/experiments/2026-12-29-series-x-baseline.md) | **Live Series X (`26100.9691`) baseline** — 1,024 MB `MapView` cap, 8 GB NVMe `file_map` at 29.5 MB RAM, `VirtualAlloc2FromApp` placeholders working, 11-way loopback/IPC matrix |
+| [**docs/experiments/2026-12-29-series-x-baseline.md**](docs/experiments/2026-12-29-series-x-baseline.md) | **Live Series X (`26100.9691`) raw experiment log** — 5,120 MB kernel proof, 1,024 MB `MapView` cap, 16 GB NVMe `file_map`, 8–16 GB VEH pager (`9.44 µs/fault`), native `PackageManager` install, 11-way loopback/IPC |
 | [**docs/goals.md**](docs/goals.md) | Phase 1 completed milestones and Phase 2 objectives |
 | [**docs/environment.md**](docs/environment.md) | Active personal desktop (`YODA`) + CI setup, production build traps, and historical corporate Build Tools licensing audit |
 | [**docs/install-guide.md**](docs/install-guide.md) | Step-by-step Visual Studio Build Tools CLI provisioning guide |

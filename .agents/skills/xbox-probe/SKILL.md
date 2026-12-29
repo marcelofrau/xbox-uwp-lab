@@ -51,6 +51,14 @@ with `--host` / `--port`):
 | Test `TrySetAppMemoryUsageLimit` | `python harness/mcp/xbox_probe_mcp.py memory-limit --mb 8192` |
 | Memory allocation sweep | `python harness/mcp/xbox_probe_mcp.py memory-sweep --mode <mode> --step 128 --max 8192` |
 | Placeholders / LargePages / W^X | `python harness/mcp/xbox_probe_mcp.py memory-apis` |
+| Private RAM + FileMap + D3D12 + BW | `python harness/mcp/xbox_probe_mcp.py memory-combined --private-mb 4096 --file-mb 1024` |
+| OS file-cache knee benchmark | `python harness/mcp/xbox_probe_mcp.py memory-cachesize --private-mb 2048 --total-mb 4096` |
+| Kernel RAM / AWE / WriteWatch / Decommit | `python harness/mcp/xbox_probe_mcp.py memory-deep` |
+| Transparent 8–16 GB VEH demand pager | `python harness/mcp/xbox_probe_mcp.py memory-pager --virtual-gb 16 --faults 1024` |
+| Native `PackageManager` enumerate | `python harness/mcp/xbox_probe_mcp.py packagemanager` |
+| `PackageManager` dry ops & catalog | `python harness/mcp/xbox_probe_mcp.py packagemanager-ops` |
+| Install local `.msix` natively | `python harness/mcp/xbox_probe_mcp.py package-install --uri "file:///Q:/.../app.msix"` |
+| Remove package natively | `python harness/mcp/xbox_probe_mcp.py package-remove --full-name "<PackageFullName>"` |
 | Network adapters & hostnames | `python harness/mcp/xbox_probe_mcp.py adapters` |
 | 9–11 way Loopback & local IPC matrix | `python harness/mcp/xbox_probe_mcp.py loopback` |
 | Outbound host:port probe | `python harness/mcp/xbox_probe_mcp.py connect --target-host 127.0.0.1 --target-port 11443` |
@@ -103,6 +111,7 @@ Never leave console measurements only in chat output. After a confirmed run:
 1. Capture exact metadata: console model (`gaming_device`), `os_version`,
    `App` vs `Game` mode, `debugger` flag, and timestamp.
 2. Record trimmed verbatim JSON outcomes in the relevant doc
-   (`docs/devmode-limitations.md`, `docs/dynarec-jit.md`,
+   (`docs/memory-architecture.md`, `docs/native-package-management.md`,
+   `docs/devmode-limitations.md`, `docs/dynarec-jit.md`,
    `docs/vulkan-dozen.md`) or a dedicated report under `docs/experiments/`.
 3. Clearly separate **measured on retail Xbox** from **desktop Win11 UWP**.
