@@ -38,6 +38,8 @@ std::string HandleMemoryInfo();
 std::string HandleMemoryLimit(const std::string& body);
 std::string HandleMemorySweep(const std::string& body);
 std::string HandleMemoryApis();
+std::string HandleMemoryCombined(const std::string& body);
+std::string HandlePackageManagerProbe();
 std::string HandleNetworkAdapters();
 std::string HandleNetworkLoopback();
 std::string HandleNetworkConnect(const std::string& body);

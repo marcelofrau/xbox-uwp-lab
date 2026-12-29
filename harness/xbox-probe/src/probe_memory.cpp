@@ -5,13 +5,18 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
 #include <fileapifromapp.h>
 #include <memoryapi.h>
+#include <wrl/client.h>
 
 #include <cstring>
 #include <sstream>
 #include <string>
 #include <vector>
+
+using Microsoft::WRL::ComPtr;
 
 namespace xbprobe {
 
@@ -443,30 +448,56 @@ std::string HandleMemoryApis() {
            << ",\"discard_rc\":" << discard_rc << "}";
     }
 
-    // 4. W^X RW->RX, RX->RW, and Dual-View RW/RX check
+    // 4. W^X RW->RX, RX->RW (both unexecuted AND after executing native x64 code!), and Dual-View RW/RX
     {
-        bool rw_to_rx = false, rx_to_rw = false;
-        DWORD err_rx = 0, err_rw = 0;
+        bool rw_to_rx = false, rx_to_rw_unexec = false, exec_ok = false, rx_to_rw_after_exec = false;
+        DWORD err_rx = 0, err_rw_unexec = 0, err_rw_exec = 0;
+        int exec_ret = 0;
+
+        // 4a. Unexecuted flip
         void* p = VirtualAllocFromApp(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
         if (p) {
             ULONG oldp = 0;
             rw_to_rx = VirtualProtectFromApp(p, 4096, PAGE_EXECUTE_READ, &oldp) != FALSE;
             if (!rw_to_rx) err_rx = GetLastError();
             if (rw_to_rx) {
-                rx_to_rw = VirtualProtectFromApp(p, 4096, PAGE_READWRITE, &oldp) != FALSE;
-                if (!rx_to_rw) err_rw = GetLastError();
+                rx_to_rw_unexec = VirtualProtectFromApp(p, 4096, PAGE_READWRITE, &oldp) != FALSE;
+                if (!rx_to_rw_unexec) err_rw_unexec = GetLastError();
             }
             VirtualFree(p, 0, MEM_RELEASE);
         }
 
+        // 4b. Executed flip: emit `mov eax, ecx; add eax, 42; ret`, run it, THEN try RX->RW!
+        void* pe = VirtualAllocFromApp(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (pe) {
+            static const uint8_t code[] = { 0x89, 0xC8, 0x83, 0xC0, 0x2A, 0xC3 }; // mov eax, ecx; add eax, 42; ret
+            std::memcpy(pe, code, sizeof(code));
+            ULONG oldp = 0;
+            if (VirtualProtectFromApp(pe, 4096, PAGE_EXECUTE_READ, &oldp)) {
+                FlushInstructionCache(GetCurrentProcess(), pe, sizeof(code));
+                using FnAdd42 = int(*)(int);
+                exec_ret = reinterpret_cast<FnAdd42>(pe)(100);
+                exec_ok = (exec_ret == 142);
+                rx_to_rw_after_exec = VirtualProtectFromApp(pe, 4096, PAGE_READWRITE, &oldp) != FALSE;
+                if (!rx_to_rw_after_exec) err_rw_exec = GetLastError();
+            }
+            VirtualFree(pe, 0, MEM_RELEASE);
+        }
+
         bool dual_ok = false;
         DWORD dual_err = 0;
+        int dual_ret = 0;
         HANDLE hm = CreateFileMappingFromApp(INVALID_HANDLE_VALUE, nullptr, PAGE_EXECUTE_READWRITE | SEC_COMMIT, 65536, nullptr);
         if (hm) {
             void* rw = MapViewOfFileFromApp(hm, FILE_MAP_ALL_ACCESS, 0, 65536);
             void* rx = MapViewOfFileFromApp(hm, FILE_MAP_EXECUTE | FILE_MAP_READ, 0, 65536);
             if (rw && rx) {
-                dual_ok = true;
+                static const uint8_t code2[] = { 0x89, 0xC8, 0x83, 0xC0, 0x2A, 0xC3 };
+                std::memcpy(rw, code2, sizeof(code2));
+                FlushInstructionCache(GetCurrentProcess(), rx, sizeof(code2));
+                using FnAdd42 = int(*)(int);
+                dual_ret = reinterpret_cast<FnAdd42>(rx)(200);
+                dual_ok = (dual_ret == 242);
             } else {
                 dual_err = GetLastError();
             }
@@ -479,10 +510,245 @@ std::string HandleMemoryApis() {
 
         os << ",\"wx\":{\"rw_to_rx\":" << (rw_to_rx ? "true" : "false")
            << ",\"rw_to_rx_err\":" << err_rx
-           << ",\"rx_to_rw\":" << (rx_to_rw ? "true" : "false")
-           << ",\"rx_to_rw_err\":" << err_rw
+           << ",\"rx_to_rw_unexec\":" << (rx_to_rw_unexec ? "true" : "false")
+           << ",\"rx_to_rw_unexec_err\":" << err_rw_unexec
+           << ",\"exec_ok\":" << (exec_ok ? "true" : "false")
+           << ",\"exec_ret\":" << exec_ret
+           << ",\"rx_to_rw_after_exec\":" << (rx_to_rw_after_exec ? "true" : "false")
+           << ",\"rx_to_rw_after_exec_err\":" << err_rw_exec
            << ",\"dual_view_ok\":" << (dual_ok ? "true" : "false")
+           << ",\"dual_view_ret\":" << dual_ret
            << ",\"dual_view_err\":" << dual_err << "}";
+    }
+
+    os << "}";
+    return os.str();
+}
+
+std::string HandleMemoryCombined(const std::string& body) {
+    // Tests simultaneous Private RAM + Disk-backed file_map + D3D12 DEFAULT/UPLOAD GPU heaps
+    // AND measures sequential write & read bandwidth (MB/s) for Private RAM vs file_map!
+    int64_t private_mb = JsonGetInt(body, "private_mb", 4608);
+    int64_t file_mb = JsonGetInt(body, "file_mb", 1024);
+    int64_t d3d_max_mb = JsonGetInt(body, "d3d_max_mb", 4096);
+    int64_t d3d_step_mb = JsonGetInt(body, "d3d_step_mb", 64);
+    int64_t bench_mb = JsonGetInt(body, "bench_mb", 256);
+    bool d3d_solo = JsonGetBool(body, "d3d_solo", false);
+    if (d3d_step_mb < 16) d3d_step_mb = 16;
+    if (bench_mb < 16) bench_mb = 16;
+    if (bench_mb > 512) bench_mb = 512;
+
+    const auto start_mem = UwpGetMemoryStats();
+    std::ostringstream os;
+    os << "{\"ok\":true,\"start_usage_mb\":" << ToMb(start_mem.usage_bytes)
+       << ",\"limit_mb\":" << ToMb(start_mem.limit_bytes);
+
+    // Helper: measure sequential 64-bit write & read bandwidth over a buffer.
+    auto bench_buf = [](void* ptr, size_t bytes, double* write_mbs, double* read_mbs, uint64_t* sink) {
+        auto* p = static_cast<uint64_t*>(ptr);
+        size_t n = bytes / sizeof(uint64_t);
+        double t0 = QpcNowUs();
+        for (size_t i = 0; i < n; ++i) p[i] = i ^ 0xA5A5A5A55A5A5A5AULL;
+        double t1 = QpcNowUs();
+        uint64_t acc = 0;
+        for (size_t i = 0; i < n; ++i) acc += p[i];
+        double t2 = QpcNowUs();
+        *sink = acc;
+        double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+        *write_mbs = (t1 > t0) ? (mb / ((t1 - t0) / 1e6)) : 0.0;
+        *read_mbs  = (t2 > t1) ? (mb / ((t2 - t1) / 1e6)) : 0.0;
+    };
+
+    // 1. Bandwidth benchmark: Private RAM vs file_map (cold first-touch vs hot in-RAM cache)
+    {
+        size_t bbytes = static_cast<size_t>(bench_mb) * 1024ULL * 1024ULL;
+        double priv_w = 0, priv_r = 0, fm_cold_w = 0, fm_cold_r = 0, fm_hot_w = 0, fm_hot_r = 0;
+        uint64_t sink = 0;
+
+        void* pb = VirtualAllocFromApp(nullptr, bbytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (pb) {
+            TouchRegion(pb, bbytes, 4096); // warm page faults
+            bench_buf(pb, bbytes, &priv_w, &priv_r, &sink);
+            VirtualFree(pb, 0, MEM_RELEASE);
+        }
+
+        auto paths = UwpGetPaths();
+        std::wstring fpath = Utf8ToWide(paths.temp_folder + "\\xbprobe_bw_bench.bin");
+        HANDLE hf = CreateFile2FromAppW(fpath.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE, CREATE_ALWAYS, nullptr);
+        if (hf != INVALID_HANDLE_VALUE) {
+            LARGE_INTEGER sz{}; sz.QuadPart = static_cast<LONGLONG>(bbytes);
+            if (SetFilePointerEx(hf, sz, nullptr, FILE_BEGIN) && SetEndOfFile(hf)) {
+                HANDLE hm = CreateFileMappingFromApp(hf, nullptr, PAGE_READWRITE, bbytes, nullptr);
+                if (hm) {
+                    void* v = MapViewOfFileFromApp(hm, FILE_MAP_READ | FILE_MAP_WRITE, 0, bbytes);
+                    if (v) {
+                        bench_buf(v, bbytes, &fm_cold_w, &fm_cold_r, &sink);
+                        bench_buf(v, bbytes, &fm_hot_w, &fm_hot_r, &sink);
+                        UnmapViewOfFile(v);
+                    }
+                    CloseHandle(hm);
+                }
+            }
+            CloseHandle(hf);
+            DeleteFileFromAppW(fpath.c_str());
+        }
+
+        os << ",\"bandwidth_bench\":{\"size_mb\":" << bench_mb
+           << ",\"private_ram_write_mbs\":" << priv_w
+           << ",\"private_ram_read_mbs\":" << priv_r
+           << ",\"file_map_cold_write_mbs\":" << fm_cold_w
+           << ",\"file_map_cold_read_mbs\":" << fm_cold_r
+           << ",\"file_map_hot_write_mbs\":" << fm_hot_w
+           << ",\"file_map_hot_read_mbs\":" << fm_hot_r
+           << ",\"checksum\":" << (sink & 0xFFFF) << "}";
+    }
+
+    // 2. D3D12 solo DEFAULT heap sweep (does GPU VRAM live inside or outside the 5 GB cap?)
+    auto run_d3d_sweep = [&](int64_t max_mb, int64_t step_mb, D3D12_HEAP_TYPE htype,
+                             uint64_t* reached_mb_out, HRESULT* fail_hr_out,
+                             double* peak_uwp_mb_out, uint64_t* dxgi_usage_mb_out, uint64_t* dxgi_budget_mb_out) {
+        *reached_mb_out = 0; *fail_hr_out = S_OK; *peak_uwp_mb_out = 0;
+        *dxgi_usage_mb_out = 0; *dxgi_budget_mb_out = 0;
+
+        ComPtr<IDXGIFactory4> factory;
+        ComPtr<IDXGIAdapter1> adapter;
+        ComPtr<IDXGIAdapter3> adapter3;
+        ComPtr<ID3D12Device> dev;
+        if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))) ||
+            FAILED(factory->EnumAdapters1(0, &adapter)) ||
+            FAILED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dev)))) {
+            *fail_hr_out = E_FAIL;
+            return;
+        }
+        adapter.As(&adapter3);
+
+        std::vector<ComPtr<ID3D12Resource>> bufs;
+        D3D12_HEAP_PROPERTIES hp{};
+        hp.Type = htype;
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        rd.Width = static_cast<UINT64>(step_mb) * 1024ULL * 1024ULL;
+        rd.Height = 1;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels = 1;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        D3D12_RESOURCE_STATES st = (htype == D3D12_HEAP_TYPE_UPLOAD) ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON;
+
+        for (int64_t alloc = 0; alloc < max_mb; alloc += step_mb) {
+            ComPtr<ID3D12Resource> res;
+            HRESULT hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, st, nullptr, IID_PPV_ARGS(&res));
+            if (FAILED(hr)) {
+                *fail_hr_out = hr;
+                break;
+            }
+            bufs.push_back(std::move(res));
+            *reached_mb_out += static_cast<uint64_t>(step_mb);
+        }
+        auto peak = UwpGetMemoryStats();
+        *peak_uwp_mb_out = ToMb(peak.usage_bytes);
+        if (adapter3) {
+            DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+            if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+                *dxgi_usage_mb_out = info.CurrentUsage / (1024ULL * 1024ULL);
+                *dxgi_budget_mb_out = info.Budget / (1024ULL * 1024ULL);
+            }
+        }
+        bufs.clear();
+    };
+
+    if (d3d_solo) {
+        uint64_t def_mb = 0, def_du = 0, def_db = 0;
+        HRESULT def_hr = S_OK; double def_peak = 0;
+        run_d3d_sweep(d3d_max_mb, d3d_step_mb, D3D12_HEAP_TYPE_DEFAULT, &def_mb, &def_hr, &def_peak, &def_du, &def_db);
+
+        uint64_t up_mb = 0, up_du = 0, up_db = 0;
+        HRESULT up_hr = S_OK; double up_peak = 0;
+        run_d3d_sweep(d3d_max_mb, d3d_step_mb, D3D12_HEAP_TYPE_UPLOAD, &up_mb, &up_hr, &up_peak, &up_du, &up_db);
+
+        os << ",\"d3d12_solo\":{\"default_reached_mb\":" << def_mb
+           << ",\"default_stop_hr\":\"" << HexU32(static_cast<uint32_t>(def_hr)) << "\""
+           << ",\"default_peak_app_mb\":" << def_peak
+           << ",\"default_dxgi_usage_mb\":" << def_du
+           << ",\"default_dxgi_budget_mb\":" << def_db
+           << ",\"upload_reached_mb\":" << up_mb
+           << ",\"upload_stop_hr\":\"" << HexU32(static_cast<uint32_t>(up_hr)) << "\""
+           << ",\"upload_peak_app_mb\":" << up_peak
+           << ",\"upload_dxgi_usage_mb\":" << up_du
+           << ",\"upload_dxgi_budget_mb\":" << up_db << "}";
+    }
+
+    // 3. Combined simultaneous hold: Private RAM + file_map + D3D12 DEFAULT on top!
+    {
+        std::vector<void*> priv_ptrs;
+        uint64_t priv_held_mb = 0;
+        DWORD priv_err = 0;
+        const size_t chunk = 128ULL * 1024ULL * 1024ULL;
+
+        for (int64_t m = 0; m < private_mb; m += 128) {
+            void* p = VirtualAllocFromApp(nullptr, chunk, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            if (!p) { priv_err = GetLastError(); break; }
+            TouchRegion(p, chunk, 4096);
+            priv_ptrs.push_back(p);
+            priv_held_mb += 128;
+        }
+        auto after_priv = UwpGetMemoryStats();
+
+        // Hold simultaneous disk-backed file_map on top of private RAM
+        auto paths = UwpGetPaths();
+        std::wstring fpath = Utf8ToWide(paths.temp_folder + "\\xbprobe_combined_mmap.bin");
+        HANDLE hf = INVALID_HANDLE_VALUE, hm = nullptr;
+        std::vector<void*> fm_views;
+        uint64_t fm_held_mb = 0;
+        DWORD fm_err = 0;
+        if (file_mb > 0) {
+            uint64_t fbytes = static_cast<uint64_t>(file_mb) * 1024ULL * 1024ULL;
+            hf = CreateFile2FromAppW(fpath.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE, CREATE_ALWAYS, nullptr);
+            if (hf != INVALID_HANDLE_VALUE) {
+                LARGE_INTEGER sz{}; sz.QuadPart = static_cast<LONGLONG>(fbytes);
+                if (SetFilePointerEx(hf, sz, nullptr, FILE_BEGIN) && SetEndOfFile(hf)) {
+                    hm = CreateFileMappingFromApp(hf, nullptr, PAGE_READWRITE, fbytes, nullptr);
+                    if (hm) {
+                        for (int64_t m = 0; m < file_mb; m += 128) {
+                            void* v = MapViewOfFileFromApp(hm, FILE_MAP_READ | FILE_MAP_WRITE, static_cast<uint64_t>(m) * 1024ULL * 1024ULL, chunk);
+                            if (!v) { fm_err = GetLastError(); break; }
+                            TouchRegion(v, chunk, 4096);
+                            fm_views.push_back(v);
+                            fm_held_mb += 128;
+                        }
+                    } else fm_err = GetLastError();
+                } else fm_err = GetLastError();
+            } else fm_err = GetLastError();
+        }
+        auto after_fm = UwpGetMemoryStats();
+
+        // Now sweep D3D12 DEFAULT resources while holding BOTH Private RAM + file_map!
+        uint64_t d3d_on_top_mb = 0, d3d_du = 0, d3d_db = 0;
+        HRESULT d3d_hr = S_OK; double d3d_peak = 0;
+        run_d3d_sweep(d3d_max_mb, d3d_step_mb, D3D12_HEAP_TYPE_DEFAULT, &d3d_on_top_mb, &d3d_hr, &d3d_peak, &d3d_du, &d3d_db);
+
+        // Clean up everything safely
+        for (void* v : fm_views) UnmapViewOfFile(v);
+        if (hm) CloseHandle(hm);
+        if (hf != INVALID_HANDLE_VALUE) { CloseHandle(hf); DeleteFileFromAppW(fpath.c_str()); }
+        for (void* p : priv_ptrs) VirtualFree(p, 0, MEM_RELEASE);
+        auto end_mem = UwpGetMemoryStats();
+
+        os << ",\"combined\":{\"private_held_mb\":" << priv_held_mb
+           << ",\"private_err\":" << priv_err
+           << ",\"after_private_usage_mb\":" << ToMb(after_priv.usage_bytes)
+           << ",\"file_map_held_mb\":" << fm_held_mb
+           << ",\"file_map_err\":" << fm_err
+           << ",\"after_file_map_usage_mb\":" << ToMb(after_fm.usage_bytes)
+           << ",\"d3d12_default_on_top_mb\":" << d3d_on_top_mb
+           << ",\"d3d12_stop_hr\":\"" << HexU32(static_cast<uint32_t>(d3d_hr)) << "\""
+           << ",\"peak_total_held_mb\":" << (priv_held_mb + fm_held_mb + d3d_on_top_mb)
+           << ",\"peak_app_usage_mb\":" << d3d_peak
+           << ",\"dxgi_usage_mb\":" << d3d_du
+           << ",\"dxgi_budget_mb\":" << d3d_db
+           << ",\"end_usage_mb\":" << ToMb(end_mem.usage_bytes) << "}";
     }
 
     os << "}";

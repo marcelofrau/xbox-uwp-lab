@@ -49,6 +49,19 @@ struct WinRtSocketResult {
     std::string detail;
 };
 
+struct PackageManagerProbeResult {
+    bool constructed = false;
+    int32_t construct_hr = 0;
+    bool find_for_user_ok = false;
+    int32_t find_for_user_hr = 0;
+    uint32_t find_for_user_count = 0;
+    bool find_all_ok = false;
+    int32_t find_all_hr = 0;
+    uint32_t find_all_count = 0;
+    std::vector<std::string> sample_names;
+    std::string detail;
+};
+
 // Implemented in main.cpp (/ZW) and called from standard C++17 probe modules.
 UwpMemoryStats UwpGetMemoryStats();
 bool UwpTrySetMemoryLimit(uint64_t requested_bytes, uint64_t* before_bytes, uint64_t* after_bytes);
@@ -56,6 +69,7 @@ UwpPaths UwpGetPaths();
 UwpSystemMeta UwpGetSystemMeta();
 std::vector<UwpHostEntry> UwpGetHostNames();
 WinRtSocketResult UwpTestWinRtStreamSocket(const std::string& connect_host);
+PackageManagerProbeResult UwpProbePackageManager();
 void UwpNotifyProbeActivity();
 
 } // namespace xbprobe

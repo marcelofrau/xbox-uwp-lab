@@ -39,5 +39,6 @@
     <rescap:Capability Name="broadFileSystemAccess" />
     <rescap:Capability Name="expandedResources" />
     <rescap:Capability Name="codeGeneration" />
+    <rescap:Capability Name="packageManagement" />
   </Capabilities>
 </Package>

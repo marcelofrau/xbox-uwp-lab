@@ -72,12 +72,51 @@ above `5,120 MB`.
   hard **1,024 MB simultaneous view cap**, a Dual-View RW/RX JIT arena (2 views
   of the same section) has a hard upper bound of **`512 MiB` of code**
   (`2 × 512 MiB = 1,024 MiB`).
-- **NOTE ON `rx_to_rw: true`:** Here the page was flipped `RW -> RX -> RW`
-  *without* executing it first; `gopher64` observed `RX -> RW` failure on
-  active executed code pages — worth a targeted executed-page follow-up test.
+- **NOTE ON `rx_to_rw` (re-verified in `0.1.0.2` after real x64 execution):**
+  Emitting `mov eax, ecx; add eax, 42; ret`, flushing icache, executing
+  `fn(100) == 142` (`exec_ok: true`), and THEN calling
+  `VirtualProtectFromApp(PAGE_EXECUTE_READ -> PAGE_READWRITE)` **returned `true`
+  (`0`) on Xbox OS `26100.9691`**! Dual-View RW/RX (`dual_view_ret: 242`)
+  remains superior for JIT performance (zero kernel flips/TLB shootdowns, dense
+  packing), bounded by the 1,024 MB view quota (512 MiB combined Dual-View).
 - `OfferVirtualMemory`, `ReclaimVirtualMemory`, and `DiscardVirtualMemory` all
   return `0` (`ERROR_SUCCESS`). `MEM_LARGE_PAGES` fails with `1314`
   (`ERROR_PRIVILEGE_NOT_HELD`).
+
+### Combined Memory, D3D12 GPU Budget & Bandwidth (`0.1.0.2`, `POST /api/probe/memory/combined`)
+
+| Test / Pool | Measured Result | `AppMemoryUsage` | Takeaway |
+| --- | --- | --- | --- |
+| **Bandwidth — Private RAM (256 MB)** | Write **`14,607 MB/s`**, Read **`16,138 MB/s`** | — | Baseline Zen 2 RAM speed. |
+| **Bandwidth — `file_map` COLD (256 MB)** | Write **`1,558 MB/s`**, Read **`14,700 MB/s`** | +0.5 MB | Cold write hits NVMe/cache fault; immediate read runs at **91% of raw RAM speed**! |
+| **Bandwidth — `file_map` HOT (256 MB)** | Write **`12,011 MB/s`**, Read **`14,058 MB/s`** | +0.5 MB | **87% of raw RAM speed** — OS file cache lives in the Xbox's extra physical RAM *outside* the 5 GB app cap! |
+| **D3D12 `DEFAULT` solo sweep** | Reached **`4,096 MB`** (`dxgi_budget=4,147 MB`) | **`4,140.7 MB`** | **D3D12 GPU heaps count 1:1 against the same 5,120 MB Game Mode budget** (no separate VRAM pool). |
+| **D3D12 `UPLOAD` solo sweep** | Reached **`4,096 MB`** (`dxgi_budget=4,147 MB`) | **`4,396.2 MB`** | Same shared 5,120 MB budget. |
+| **Combined simultaneous hold** | **`4,608 MB` Private + `1,024 MB` `file_map` = `5,632 MB` live** | `4,838.0 -> 4,840.0 MB` (**+1.9 MB** for 1 GB `file_map`!) | `5.5 GB` simultaneously addressable in-process (D3D12 device init on top failed `0x80004005` because only ~280 MB private headroom remained). |
+
+---
+
+## 4. Native WinRT `PackageManager` (`0.1.0.2`, `POST /api/probe/packagemanager`)
+
+With `<rescap:Capability Name="packageManagement" />` declared in
+`Package.appxmanifest`:
+
+```json
+{
+  "constructed": true, "construct_hr": "0x00000000",
+  "find_for_user_ok": true, "find_for_user_hr": "0x00000000",
+  "find_for_user_count": 55,
+  "find_all_ok": false, "find_all_hr": "0x80070005"
+}
+```
+
+- **`PackageManager::FindPackagesForUser("")` SUCCEEDS (`0x00000000`) and
+  enumerates all 55 installed packages directly from inside UWP — ZERO loopback,
+  ZERO SSH, ZERO Device Portal!**
+- `FindPackages()` (all users) fails with `0x80070005` (`E_ACCESSDENIED`), as
+  expected without admin elevation.
+- **Next probe:** test whether `AddPackageAsync` / `RemovePackageAsync` and
+  `AppListEntry::LaunchAsync` are also permitted under `rescap:packageManagement`!
 
 ---
 

@@ -1,4 +1,5 @@
 #include "probe_common.hpp"
+#include "uwp_bridge.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -139,6 +140,28 @@ std::string HandleApiProbe(const std::string& body) {
     }
 
     os << "}";
+    return os.str();
+}
+
+std::string HandlePackageManagerProbe() {
+    auto r = UwpProbePackageManager();
+    std::ostringstream os;
+    os << "{\"ok\":true"
+       << ",\"constructed\":" << (r.constructed ? "true" : "false")
+       << ",\"construct_hr\":\"" << HexU32(static_cast<uint32_t>(r.construct_hr)) << "\""
+       << ",\"find_for_user_ok\":" << (r.find_for_user_ok ? "true" : "false")
+       << ",\"find_for_user_hr\":\"" << HexU32(static_cast<uint32_t>(r.find_for_user_hr)) << "\""
+       << ",\"find_for_user_count\":" << r.find_for_user_count
+       << ",\"find_all_ok\":" << (r.find_all_ok ? "true" : "false")
+       << ",\"find_all_hr\":\"" << HexU32(static_cast<uint32_t>(r.find_all_hr)) << "\""
+       << ",\"find_all_count\":" << r.find_all_count
+       << ",\"detail\":\"" << JsonEscape(r.detail) << "\""
+       << ",\"sample_names\":[";
+    for (size_t i = 0; i < r.sample_names.size(); ++i) {
+        if (i > 0) os << ',';
+        os << "\"" << JsonEscape(r.sample_names[i]) << "\"";
+    }
+    os << "]}";
     return os.str();
 }
 

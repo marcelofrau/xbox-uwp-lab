@@ -30,11 +30,19 @@ source file, or explicitly flagged as still open.
     pagefile-backed and disk-backed simultaneous views stop at **exactly
     `1,024 MB`** (`ERROR_NOT_ENOUGH_MEMORY = 8`), verified identically at 64,
     128, and 256 MB step sizes!
-  - **NEW — Disk-backed `file_map` does NOT count against the 5 GB RAM cap:**
+  - **NEW — Disk-backed `file_map` bypasses 5 GB RAM accounting AND runs at
+    12–14.7 GB/s when cached in OS RAM:**
     Mapping & writing **1,024 MB** simultaneous views over a `TempState` NVMe
-    file increased `AppMemoryUsage` by only **`~2.0 MB`** (`29.3 -> 31.3 MB`).
-    With a 128 MB rolling window (`--rolling-view`), **`8,192 MB` (8 GB)** was
-    mapped and written cleanly while `AppMemoryUsage` stayed flat at **`29.48 MB`**!
+    file increased `AppMemoryUsage` by only **`~1.9–2.0 MB`**, even while
+    holding `4,608 MB` of private RAM (`5,632 MB` total simultaneously live!).
+    Hot `file_map` bandwidth measured **`12,011 MB/s` write / `14,058 MB/s`
+    read** (vs. `14,607 / 16,138 MB/s` raw private RAM — ~87% of RAM speed),
+    while rolling 128 MB views streamed **`8,192 MB` (8 GB)** at `29.48 MB`
+    app usage.
+  - **D3D12 GPU heaps share the 5,120 MB Game Mode budget:** Both
+    `D3D12_HEAP_TYPE_DEFAULT` and `UPLOAD` sweeps (`4,096 MB`, `dxgi_budget =
+    4,147 MB`) increased `AppMemoryUsage` 1:1 (`4,141` / `4,396 MB`) — there is
+    no separate 512 MB VRAM pool outside the 5 GB cap.
   - **VM hints & Large Pages:** `OfferVirtualMemory`, `ReclaimVirtualMemory`,
     and `DiscardVirtualMemory` all return `0` (`ERROR_SUCCESS`);
     `MEM_LARGE_PAGES` fails with `1314` (`ERROR_PRIVILEGE_NOT_HELD`).

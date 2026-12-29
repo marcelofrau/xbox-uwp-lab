@@ -64,7 +64,7 @@ if (Test-Path $vclibs) {
     $curlForm += @('-F', "dep0=@$vclibs;filename=Microsoft.VCLibs.x64.14.00.appx")
 }
 $curlHdrs = if ($csrf) { @('-H', "X-CSRF-Token: $csrf", '-H', "Cookie: CSRF-Token=$csrf") } else { @() }
-$uploadOut = & curl.exe -s -k -w "`nHTTP_CODE:%{http_code}" @curlAuth @curlHdrs -X POST "$baseUrl/api/app/packagemanager/package?package=$fileName" @curlForm
+$uploadOut = (& curl.exe -s -k -w "`nHTTP_CODE:%{http_code}" @curlAuth @curlHdrs -X POST "$baseUrl/api/app/packagemanager/package?package=$fileName" @curlForm) -join "`n"
 if ($uploadOut -notmatch 'HTTP_CODE:20[02]') {
     throw "Package upload failed: $uploadOut"
 }

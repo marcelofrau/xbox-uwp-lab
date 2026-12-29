@@ -187,6 +187,46 @@ WinRtSocketResult UwpTestWinRtStreamSocket(const std::string& connect_host) {
     return res;
 }
 
+PackageManagerProbeResult UwpProbePackageManager() {
+    PackageManagerProbeResult r{};
+    try {
+        auto pm = ref new Windows::Management::Deployment::PackageManager();
+        r.constructed = true;
+
+        try {
+            auto pkgs = pm->FindPackagesForUser(L"");
+            r.find_for_user_ok = true;
+            for (auto it = pkgs->First(); it->HasCurrent; it->MoveNext()) {
+                auto pkg = it->Current;
+                ++r.find_for_user_count;
+                if (r.sample_names.size() < 8) {
+                    r.sample_names.push_back(PlatformStringToUtf8(pkg->Id->FamilyName));
+                }
+            }
+        } catch (Exception^ ex) {
+            r.find_for_user_hr = ex->HResult;
+            r.detail += "FindPackagesForUser:" + PlatformStringToUtf8(ex->Message) + "; ";
+        }
+
+        try {
+            auto pkgs = pm->FindPackages();
+            r.find_all_ok = true;
+            for (auto it = pkgs->First(); it->HasCurrent; it->MoveNext()) {
+                ++r.find_all_count;
+            }
+        } catch (Exception^ ex) {
+            r.find_all_hr = ex->HResult;
+            r.detail += "FindPackages:" + PlatformStringToUtf8(ex->Message) + "; ";
+        }
+    } catch (Exception^ ex) {
+        r.construct_hr = ex->HResult;
+        r.detail = "Construct:" + PlatformStringToUtf8(ex->Message);
+    } catch (...) {
+        r.detail = "unknown_cpp_exception";
+    }
+    return r;
+}
+
 } // namespace xbprobe
 
 ref class ProbeApp sealed : public IFrameworkView {

@@ -276,6 +276,10 @@ def dispatch_tool(name: str, args: dict[str, Any], default_host: str, default_po
         return call_xbox(host, port, "POST", "/api/probe/memory/sweep", payload, timeout=180.0)
     if name == "xbox_memory_apis":
         return call_xbox(host, port, "POST", "/api/probe/memory/apis", {})
+    if name == "xbox_memory_combined":
+        return call_xbox(host, port, "POST", "/api/probe/memory/combined", args, timeout=180.0)
+    if name == "xbox_packagemanager":
+        return call_xbox(host, port, "POST", "/api/probe/packagemanager", {})
     if name == "xbox_network_adapters":
         return call_xbox(host, port, "GET", "/api/probe/network/adapters")
     if name == "xbox_network_loopback":
@@ -347,6 +351,14 @@ def main() -> int:
     ms.add_argument("--step", type=int, default=64); ms.add_argument("--max", type=int, default=6144)
     ms.add_argument("--rolling-view", action="store_true"); ms.add_argument("--path", default="")
     sub.add_parser("memory-apis")
+    mc = sub.add_parser("memory-combined")
+    mc.add_argument("--private-mb", type=int, default=4608)
+    mc.add_argument("--file-mb", type=int, default=1024)
+    mc.add_argument("--d3d-max-mb", type=int, default=4096)
+    mc.add_argument("--d3d-step-mb", type=int, default=64)
+    mc.add_argument("--bench-mb", type=int, default=256)
+    mc.add_argument("--d3d-solo", action="store_true")
+    sub.add_parser("packagemanager")
     sub.add_parser("adapters")
     sub.add_parser("loopback")
     nc = sub.add_parser("connect")
@@ -394,6 +406,15 @@ def main() -> int:
         "memory-limit": ("xbox_memory_limit", {"request_mb": getattr(args, "mb", 8192)}),
         "memory-sweep": ("xbox_memory_sweep", {"mode": getattr(args, "mode", "commit_touched"), "step_mb": getattr(args, "step", 64), "max_mb": getattr(args, "max", 6144), "rolling_view": getattr(args, "rolling_view", False), "path": getattr(args, "path", "")}),
         "memory-apis": ("xbox_memory_apis", {}),
+        "memory-combined": ("xbox_memory_combined", {
+            "private_mb": getattr(args, "private_mb", 4608),
+            "file_mb": getattr(args, "file_mb", 1024),
+            "d3d_max_mb": getattr(args, "d3d_max_mb", 4096),
+            "d3d_step_mb": getattr(args, "d3d_step_mb", 64),
+            "bench_mb": getattr(args, "bench_mb", 256),
+            "d3d_solo": getattr(args, "d3d_solo", False),
+        }),
+        "packagemanager": ("xbox_packagemanager", {}),
         "adapters": ("xbox_network_adapters", {}),
         "loopback": ("xbox_network_loopback", {}),
         "connect": ("xbox_network_connect", {"target_host": getattr(args, "target_host", ""), "target_port": getattr(args, "target_port", 11443), "proto": getattr(args, "proto", "tcp"), "timeout_ms": getattr(args, "timeout_ms", 2000)}),
