@@ -180,4 +180,32 @@ std::string HandlePackageManagerOpsProbe() {
     return os.str();
 }
 
+std::string HandlePackageInstall(const std::string& body) {
+    std::string uri = JsonGetString(body, "uri", "");
+    if (uri.empty()) return "{\"ok\":false,\"error\":\"missing_uri\"}";
+    auto r = UwpAddPackage(uri);
+    std::ostringstream os;
+    os << "{\"ok\":" << (r.ok ? "true" : "false")
+       << ",\"uri\":\"" << JsonEscape(uri) << "\""
+       << ",\"hr\":\"" << HexU32(static_cast<uint32_t>(r.hr)) << "\""
+       << ",\"ext_hr\":\"" << HexU32(static_cast<uint32_t>(r.ext_hr)) << "\""
+       << ",\"elapsed_ms\":" << r.elapsed_ms
+       << ",\"error\":\"" << JsonEscape(r.error) << "\"}";
+    return os.str();
+}
+
+std::string HandlePackageRemove(const std::string& body) {
+    std::string fn = JsonGetString(body, "full_name", "");
+    if (fn.empty()) return "{\"ok\":false,\"error\":\"missing_full_name\"}";
+    auto r = UwpRemovePackage(fn);
+    std::ostringstream os;
+    os << "{\"ok\":" << (r.ok ? "true" : "false")
+       << ",\"full_name\":\"" << JsonEscape(fn) << "\""
+       << ",\"hr\":\"" << HexU32(static_cast<uint32_t>(r.hr)) << "\""
+       << ",\"ext_hr\":\"" << HexU32(static_cast<uint32_t>(r.ext_hr)) << "\""
+       << ",\"elapsed_ms\":" << r.elapsed_ms
+       << ",\"error\":\"" << JsonEscape(r.error) << "\"}";
+    return os.str();
+}
+
 } // namespace xbprobe

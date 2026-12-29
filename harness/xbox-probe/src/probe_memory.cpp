@@ -862,4 +862,255 @@ std::string HandleMemoryCacheSize(const std::string& body) {
     return os.str();
 }
 
+std::string HandleMemoryDeep(const std::string& body) {
+    // Exhaustive legitimate Win32/NT/DXGI/D3D12 memory inspection:
+    // 1. GetPhysicallyInstalledSystemMemory + QueryInformationJobObject (JobObjectExtendedLimitInformation)
+    // 2. GetDiskFreeSpaceExW on TempState (Q:\)
+    // 3. DXGI LOCAL & NON_LOCAL segments + D3D12 CUSTOM heaps (L0 vs L1)
+    // 4. AllocateUserPhysicalPages (AWE), SEC_RESERVE 16 GB sparse section, MEM_WRITE_WATCH,
+    //    NtQuerySystemInformation (SystemBasicInformation -> NumberOfPhysicalPages!)
+    // 5. Hot in-view file_map bandwidth knee (128, 256, 512, 768, 1024 MB while holding private_mb!)
+    int64_t private_mb = JsonGetInt(body, "private_mb", 0);
+    std::ostringstream os;
+    os << "{\"ok\":true";
+
+    HMODULE kb = GetModuleHandleW(L"kernelbase.dll");
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+
+    // 1. NtQuerySystemInformation(SystemBasicInformation=0) -> TRUE kernel physical page count of the VM!
+    {
+        struct SYSTEM_BASIC_INFORMATION_MINI {
+            ULONG Reserved;
+            ULONG TimerResolution;
+            ULONG PageSize;
+            ULONG NumberOfPhysicalPages;
+            ULONG LowestPhysicalPageNumber;
+            ULONG HighestPhysicalPageNumber;
+            ULONG AllocationGranularity;
+            ULONG_PTR MinimumUserModeAddress;
+            ULONG_PTR MaximumUserModeAddress;
+            ULONG_PTR ActiveProcessorsAffinityMask;
+            CCHAR NumberOfProcessors;
+        };
+        using FnNtQuerySysInfo = LONG(NTAPI*)(ULONG, PVOID, ULONG, PULONG);
+        bool avail = false;
+        LONG status = -1;
+        SYSTEM_BASIC_INFORMATION_MINI sbi{};
+        if (nt) {
+            auto fn = reinterpret_cast<FnNtQuerySysInfo>(GetProcAddress(nt, "NtQuerySystemInformation"));
+            if (fn) {
+                avail = true;
+                ULONG retlen = 0;
+                status = fn(0, &sbi, sizeof(sbi), &retlen);
+            }
+        }
+        double vm_phys_mb = (status == 0)
+            ? (static_cast<double>(sbi.NumberOfPhysicalPages) * sbi.PageSize / (1024.0 * 1024.0))
+            : 0.0;
+        os << ",\"nt_system_basic_info\":{\"available\":" << (avail ? "true" : "false")
+           << ",\"ntstatus\":\"" << HexU32(static_cast<uint32_t>(status)) << "\""
+           << ",\"page_size\":" << sbi.PageSize
+           << ",\"num_physical_pages\":" << sbi.NumberOfPhysicalPages
+           << ",\"vm_physical_ram_mb\":" << vm_phys_mb
+           << ",\"highest_phys_page\":" << sbi.HighestPhysicalPageNumber
+           << ",\"processors\":" << static_cast<int>(sbi.NumberOfProcessors) << "}";
+    }
+
+    // 2. GetPhysicallyInstalledSystemMemory + JobObjectExtendedLimitInformation
+    {
+        using FnPhysMem = BOOL(WINAPI*)(PULONGLONG);
+        ULONGLONG kb_installed = 0;
+        bool pm_ok = false;
+        DWORD pm_err = 0;
+        if (kb) {
+            auto fn = reinterpret_cast<FnPhysMem>(GetProcAddress(kb, "GetPhysicallyInstalledSystemMemory"));
+            if (fn) {
+                pm_ok = fn(&kb_installed) != FALSE;
+                if (!pm_ok) pm_err = GetLastError();
+            }
+        }
+
+        using FnQueryJob = BOOL(WINAPI*)(HANDLE, JOBOBJECTINFOCLASS, LPVOID, DWORD, LPDWORD);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+        bool job_ok = false;
+        DWORD job_err = 0;
+        if (kb) {
+            auto fn = reinterpret_cast<FnQueryJob>(GetProcAddress(kb, "QueryInformationJobObject"));
+            if (fn) {
+                DWORD ret = 0;
+                job_ok = fn(nullptr, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli), &ret) != FALSE;
+                if (!job_ok) job_err = GetLastError();
+            }
+        }
+        os << ",\"os_limits\":{\"phys_installed_ok\":" << (pm_ok ? "true" : "false")
+           << ",\"phys_installed_mb\":" << (static_cast<double>(kb_installed) / 1024.0)
+           << ",\"phys_installed_err\":" << pm_err
+           << ",\"job_query_ok\":" << (job_ok ? "true" : "false")
+           << ",\"job_query_err\":" << job_err
+           << ",\"job_flags\":\"" << HexU32(jeli.BasicLimitInformation.LimitFlags) << "\""
+           << ",\"job_process_mem_limit_mb\":" << ToMb(jeli.ProcessMemoryLimit)
+           << ",\"job_total_mem_limit_mb\":" << ToMb(jeli.JobMemoryLimit)
+           << ",\"job_peak_process_mb\":" << ToMb(jeli.PeakProcessMemoryUsed)
+           << ",\"job_peak_job_mb\":" << ToMb(jeli.PeakJobMemoryUsed) << "}";
+    }
+
+    // 3. TempState (Q:\) free disk space
+    {
+        auto paths = UwpGetPaths();
+        ULARGE_INTEGER avail{}, total{}, free_b{};
+        BOOL ok = GetDiskFreeSpaceExW(Utf8ToWide(paths.temp_folder).c_str(), &avail, &total, &free_b);
+        os << ",\"temp_disk\":{\"ok\":" << (ok ? "true" : "false")
+           << ",\"avail_gb\":" << (static_cast<double>(avail.QuadPart) / (1024.0 * 1024.0 * 1024.0))
+           << ",\"total_gb\":" << (static_cast<double>(total.QuadPart) / (1024.0 * 1024.0 * 1024.0)) << "}";
+    }
+
+    // 4. DXGI LOCAL + NON_LOCAL segments & D3D12 CUSTOM heaps (L0 vs L1)
+    {
+        ComPtr<IDXGIFactory4> factory;
+        ComPtr<IDXGIAdapter1> adapter;
+        ComPtr<IDXGIAdapter3> adapter3;
+        ComPtr<ID3D12Device> dev;
+        DXGI_QUERY_VIDEO_MEMORY_INFO loc{}, nonloc{};
+        HRESULT hr_loc = E_FAIL, hr_nonloc = E_FAIL;
+        HRESULT hr_l0 = E_FAIL, hr_l1 = E_FAIL;
+        if (SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))) &&
+            SUCCEEDED(factory->EnumAdapters1(0, &adapter))) {
+            if (SUCCEEDED(adapter.As(&adapter3))) {
+                hr_loc = adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &loc);
+                hr_nonloc = adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonloc);
+            }
+            if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dev)))) {
+                D3D12_RESOURCE_DESC rd{};
+                rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+                rd.Width = 64ULL * 1024ULL * 1024ULL;
+                rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+                rd.SampleDesc.Count = 1; rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+                D3D12_HEAP_PROPERTIES hp0{};
+                hp0.Type = D3D12_HEAP_TYPE_CUSTOM;
+                hp0.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
+                hp0.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+                ComPtr<ID3D12Resource> r0, r1;
+                hr_l0 = dev->CreateCommittedResource(&hp0, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&r0));
+
+                D3D12_HEAP_PROPERTIES hp1 = hp0;
+                hp1.MemoryPoolPreference = D3D12_MEMORY_POOL_L1;
+                hr_l1 = dev->CreateCommittedResource(&hp1, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&r1));
+            }
+        }
+        os << ",\"dxgi_segments\":{\"local_hr\":\"" << HexU32(static_cast<uint32_t>(hr_loc)) << "\""
+           << ",\"local_budget_mb\":" << ToMb(loc.Budget)
+           << ",\"local_usage_mb\":" << ToMb(loc.CurrentUsage)
+           << ",\"non_local_hr\":\"" << HexU32(static_cast<uint32_t>(hr_nonloc)) << "\""
+           << ",\"non_local_budget_mb\":" << ToMb(nonloc.Budget)
+           << ",\"non_local_usage_mb\":" << ToMb(nonloc.CurrentUsage)
+           << ",\"d3d12_custom_l0_hr\":\"" << HexU32(static_cast<uint32_t>(hr_l0)) << "\""
+           << ",\"d3d12_custom_l1_hr\":\"" << HexU32(static_cast<uint32_t>(hr_l1)) << "\"}";
+    }
+
+    // 5. Special Win32 allocation mechanisms: AWE, SEC_RESERVE 16 GB sparse section, MEM_WRITE_WATCH
+    {
+        using FnAwe = BOOL(WINAPI*)(HANDLE, PULONG_PTR, PULONG_PTR);
+        bool awe_avail = false, awe_ok = false;
+        DWORD awe_err = 0;
+        if (kb) {
+            auto fn = reinterpret_cast<FnAwe>(GetProcAddress(kb, "AllocateUserPhysicalPages"));
+            if (fn) {
+                awe_avail = true;
+                ULONG_PTR pages = 16;
+                ULONG_PTR pfns[16] = {};
+                awe_ok = fn(GetCurrentProcess(), &pages, pfns) != FALSE;
+                if (!awe_ok) awe_err = GetLastError();
+            }
+        }
+
+        // 16 GB SEC_RESERVE anonymous section (does sparse reserve work without commit?)
+        HANDLE h_sec = CreateFileMappingFromApp(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE,
+                                                16ULL * 1024ULL * 1024ULL * 1024ULL, nullptr);
+        DWORD sec_err = h_sec ? 0 : GetLastError();
+        if (h_sec) CloseHandle(h_sec);
+
+        // MEM_WRITE_WATCH (useful for emulator dirty-page tracking / fastmem!)
+        void* ww = VirtualAllocFromApp(nullptr, 64 * 1024, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE);
+        DWORD ww_err = ww ? 0 : GetLastError();
+        if (ww) VirtualFree(ww, 0, MEM_RELEASE);
+
+        os << ",\"special_apis\":{\"awe_avail\":" << (awe_avail ? "true" : "false")
+           << ",\"awe_ok\":" << (awe_ok ? "true" : "false")
+           << ",\"awe_err\":" << awe_err
+           << ",\"sec_reserve_16gb_ok\":" << (h_sec ? "true" : "false")
+           << ",\"sec_reserve_16gb_err\":" << sec_err
+           << ",\"write_watch_ok\":" << (ww ? "true" : "false")
+           << ",\"write_watch_err\":" << ww_err << "}";
+    }
+
+    // 6. Hot in-view file_map bandwidth knee (128, 256, 512, 768, 1024 MB kept mapped & hot!)
+    {
+        std::vector<void*> priv_ptrs;
+        const size_t pchunk = 128ULL * 1024ULL * 1024ULL;
+        for (int64_t m = 0; m < private_mb; m += 128) {
+            void* p = VirtualAllocFromApp(nullptr, pchunk, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            if (!p) break;
+            TouchRegion(p, pchunk, 4096);
+            priv_ptrs.push_back(p);
+        }
+
+        auto paths = UwpGetPaths();
+        std::wstring fpath = Utf8ToWide(paths.temp_folder + "\\xbprobe_hot_knee.bin");
+        const uint64_t max_bytes = 1024ULL * 1024ULL * 1024ULL;
+        HANDLE hf = CreateFile2FromAppW(fpath.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE, CREATE_ALWAYS, nullptr);
+        os << ",\"hot_file_map_knee\":{\"private_held_mb\":" << (priv_ptrs.size() * 128) << ",\"points\":[";
+        if (hf != INVALID_HANDLE_VALUE) {
+            LARGE_INTEGER sz{}; sz.QuadPart = static_cast<LONGLONG>(max_bytes);
+            if (SetFilePointerEx(hf, sz, nullptr, FILE_BEGIN) && SetEndOfFile(hf)) {
+                HANDLE hm = CreateFileMappingFromApp(hf, nullptr, PAGE_READWRITE, max_bytes, nullptr);
+                if (hm) {
+                    const uint64_t sizes[] = { 128, 256, 512, 768, 1024 };
+                    uint64_t sink = 0;
+                    for (size_t idx = 0; idx < 5; ++idx) {
+                        uint64_t mb = sizes[idx];
+                        size_t bytes = static_cast<size_t>(mb) * 1024ULL * 1024ULL;
+                        void* v = MapViewOfFileFromApp(hm, FILE_MAP_READ | FILE_MAP_WRITE, 0, bytes);
+                        if (idx > 0) os << ',';
+                        if (!v) {
+                            os << "{\"mb\":" << mb << ",\"ok\":false,\"err\":" << GetLastError() << "}";
+                            continue;
+                        }
+                        auto* p = static_cast<uint64_t*>(v);
+                        size_t n = bytes / sizeof(uint64_t);
+                        // Warm write
+                        for (size_t i = 0; i < n; ++i) p[i] = i;
+                        // Measure hot read (prevent /O2 dead-code elimination by emitting checksum)
+                        double t0 = QpcNowUs();
+                        uint64_t acc = 0;
+                        const volatile uint64_t* vp = p;
+                        for (size_t i = 0; i < n; i += 8) {
+                            acc += vp[i] + vp[i + 1] + vp[i + 2] + vp[i + 3] +
+                                   vp[i + 4] + vp[i + 5] + vp[i + 6] + vp[i + 7];
+                        }
+                        double t1 = QpcNowUs();
+                        sink ^= acc;
+                        double read_mbs = (t1 > t0) ? (static_cast<double>(mb) / ((t1 - t0) / 1e6)) : 0.0;
+                        auto cur = UwpGetMemoryStats();
+                        UnmapViewOfFile(v);
+                        os << "{\"mb\":" << mb << ",\"ok\":true,\"hot_read_mbs\":" << static_cast<int64_t>(read_mbs)
+                           << ",\"checksum\":" << (acc & 0xFFFF)
+                           << ",\"app_usage_mb\":" << ToMb(cur.usage_bytes) << "}";
+                    }
+                    (void)sink;
+                    CloseHandle(hm);
+                }
+            }
+            CloseHandle(hf);
+            DeleteFileFromAppW(fpath.c_str());
+        }
+        os << "]}";
+        for (void* p : priv_ptrs) VirtualFree(p, 0, MEM_RELEASE);
+    }
+
+    os << "}";
+    return os.str();
+}
+
 } // namespace xbprobe

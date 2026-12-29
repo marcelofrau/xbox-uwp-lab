@@ -43,12 +43,17 @@ source file, or explicitly flagged as still open.
     `D3D12_HEAP_TYPE_DEFAULT` and `UPLOAD` sweeps (`4,096 MB`, `dxgi_budget =
     4,147 MB`) increased `AppMemoryUsage` 1:1 (`4,141` / `4,396 MB`) — there is
     no separate 512 MB VRAM pool outside the 5 GB cap.
-  - **Hypervisor RAM fence (`0.1.0.3` `cachesize`):** Re-reading a 4,096 MB
-    rolling `file_map` dropped from `14.1 GB/s` (at 256 MB hot) to
-    **`186–513 MB/s`** (NVMe SSD speed), proving the remaining ~10+ GB of the
-    Series X's 16 GB GDDR6 are fenced outside the UWP VM by the hypervisor.
-    File-backed bank switching is great for streaming cold assets/ROMs/CHDs,
-    not for expanding 14 GB/s WorkRAM to 8 GB.
+  - **Kernel-level Hypervisor RAM proof (`0.1.0.4`–`0.1.0.5`):**
+    `ntdll.dll!NtQuerySystemInformation(SystemBasicInformation)` returns
+    **`NumberOfPhysicalPages = 1,310,720` (`5,120 MB` exact)** — the Xbox
+    Hypervisor literally only maps 5,120 MB of physical RAM into the UWP Game
+    Mode guest VM (`DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL = 0 MB`, AWE fails
+    `1314`). However:
+    - **16 GB rolling `file_map`** (`TempState` NVMe, `16.08 GB` free) completed
+      all **`16,384 MB`** at `28.59 MB` app usage (`~186–513 MB/s` cold SSD,
+      `9.8–11.7 GB/s` hot up to 1,024 MB while holding 4,096 MB private RAM!).
+    - **`SEC_RESERVE` 16 GB anonymous sections** and **`MEM_WRITE_WATCH`**
+      (dirty-page tracking for compressed-RAM paging / fastmem) **both work (`0`)**!
   - **VM hints & Large Pages:** `OfferVirtualMemory`, `ReclaimVirtualMemory`,
     and `DiscardVirtualMemory` all return `0` (`ERROR_SUCCESS`);
     `MEM_LARGE_PAGES` fails with `1314` (`ERROR_PRIVILEGE_NOT_HELD`).
@@ -345,6 +350,18 @@ CD at **99.98% cache hit rate, 823.9 KB/s / 4.78×, 0 SCSI errors, 60 fps**,
   - **Cross-process connections to SystemOS services (e.g., Device Portal
     `127.0.0.1:11443` and `<lan-ip>:11443`) are silently dropped by WFP**
     (`WSAETIMEDOUT = 10060`) — even over the console's own LAN IP.
+  - **BREAKTHROUGH — Native App Store WITHOUT Loopback (`0.1.0.5`):**
+    Declaring `<rescap:Capability Name="packageManagement" />` enables
+    `Windows.Management.Deployment.PackageManager` **directly from inside UWP**
+    with zero loopback, zero SSH, and zero Device Portal:
+    - `FindPackagesForUser("")` listed all 55 installed packages (`0x00000000`).
+    - `AddPackageAsync("file:///.../LocalState/<app>.msix", ..., ForceApplicationShutdown)`
+      **installed a real self-signed `.msix` in `4.9 s` (`0x00000000`)** with no
+      prior cert trust! (Note: `http://` URIs fail `0x80073CF0` — download to
+      `LocalState` first over normal HTTPS `internetClient`.)
+    - `RemovePackageAsync(fullName)` **uninstalled it in `3.7 s` (`0x00000000`)**.
+    - `GetAppListEntriesAsync()` succeeded (`0x00000000`), enabling direct
+      app launching via `AppListEntry::LaunchAsync()`.
 - **Packaging asset gate (`APPX1619`):** Exact tile/logo/splash dimensions are
   mandatory (e.g., 200% splash assets); `sm64ex-uwp`'s assetless manifest trick
   works only for quick internal spikes.

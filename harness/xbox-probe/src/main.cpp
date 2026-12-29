@@ -6,7 +6,9 @@
 #include "probe_common.hpp"
 #include "uwp_bridge.hpp"
 
+#include <d2d1_1.h>
 #include <d3d11_2.h>
+#include <dwrite.h>
 #include <dxgi1_3.h>
 #include <ppltasks.h>
 #include <wrl/client.h>
@@ -284,6 +286,61 @@ PackageManagerOpsResult UwpProbePackageManagerOps() {
     return r;
 }
 
+PackageDeployResult UwpAddPackage(const std::string& uri_str) {
+    PackageDeployResult r{};
+    double t0 = QpcNowUs();
+    try {
+        auto pm = ref new Windows::Management::Deployment::PackageManager();
+        std::wstring wuri = Utf8ToWide(uri_str);
+        auto uri = ref new Windows::Foundation::Uri(ref new String(wuri.c_str()));
+        auto op = pm->AddPackageAsync(uri, nullptr, Windows::Management::Deployment::DeploymentOptions::ForceApplicationShutdown);
+        auto res = concurrency::create_task(op).get();
+        r.elapsed_ms = (QpcNowUs() - t0) / 1000.0;
+        if (res != nullptr) {
+            r.ext_hr = res->ExtendedErrorCode.Value;
+            r.error = PlatformStringToUtf8(res->ErrorText);
+            r.ok = (r.ext_hr == 0);
+        } else {
+            r.ok = true;
+        }
+    } catch (Exception^ ex) {
+        r.elapsed_ms = (QpcNowUs() - t0) / 1000.0;
+        r.hr = ex->HResult;
+        r.error = PlatformStringToUtf8(ex->Message);
+    } catch (...) {
+        r.elapsed_ms = (QpcNowUs() - t0) / 1000.0;
+        r.error = "unknown_cpp_exception";
+    }
+    return r;
+}
+
+PackageDeployResult UwpRemovePackage(const std::string& full_name) {
+    PackageDeployResult r{};
+    double t0 = QpcNowUs();
+    try {
+        auto pm = ref new Windows::Management::Deployment::PackageManager();
+        std::wstring wfn = Utf8ToWide(full_name);
+        auto op = pm->RemovePackageAsync(ref new String(wfn.c_str()));
+        auto res = concurrency::create_task(op).get();
+        r.elapsed_ms = (QpcNowUs() - t0) / 1000.0;
+        if (res != nullptr) {
+            r.ext_hr = res->ExtendedErrorCode.Value;
+            r.error = PlatformStringToUtf8(res->ErrorText);
+            r.ok = (r.ext_hr == 0);
+        } else {
+            r.ok = true;
+        }
+    } catch (Exception^ ex) {
+        r.elapsed_ms = (QpcNowUs() - t0) / 1000.0;
+        r.hr = ex->HResult;
+        r.error = PlatformStringToUtf8(ex->Message);
+    } catch (...) {
+        r.elapsed_ms = (QpcNowUs() - t0) / 1000.0;
+        r.error = "unknown_cpp_exception";
+    }
+    return r;
+}
+
 } // namespace xbprobe
 
 ref class ProbeApp sealed : public IFrameworkView {
@@ -387,30 +444,111 @@ private:
         if (SUCCEEDED(m_swapchain->GetBuffer(0, IID_PPV_ARGS(&backbuffer)))) {
             m_device->CreateRenderTargetView(backbuffer.Get(), nullptr, &m_rtv);
         }
+
+        // Direct2D + DirectWrite HUD for live on-TV status & scrolling log tail
+        if (SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, m_d2dFactory.GetAddressOf())) &&
+            SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                          reinterpret_cast<IUnknown**>(m_dwriteFactory.GetAddressOf())))) {
+            ComPtr<ID2D1Device> d2dDev;
+            if (SUCCEEDED(m_d2dFactory->CreateDevice(dxgi_dev.Get(), &d2dDev)) &&
+                SUCCEEDED(d2dDev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &m_d2dCtx))) {
+                ComPtr<IDXGISurface> surf;
+                if (SUCCEEDED(m_swapchain->GetBuffer(0, IID_PPV_ARGS(&surf)))) {
+                    D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
+                        D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+                    if (SUCCEEDED(m_d2dCtx->CreateBitmapFromDxgiSurface(surf.Get(), &bp, &m_d2dTarget))) {
+                        m_d2dCtx->SetTarget(m_d2dTarget.Get());
+                    }
+                }
+                m_d2dCtx->CreateSolidColorBrush(D2D1::ColorF(0.24f, 0.86f, 0.52f, 1.0f), &m_brushGreen);
+                m_d2dCtx->CreateSolidColorBrush(D2D1::ColorF(0.85f, 0.93f, 0.97f, 1.0f), &m_brushText);
+                m_d2dCtx->CreateSolidColorBrush(D2D1::ColorF(0.45f, 0.65f, 0.78f, 1.0f), &m_brushDim);
+                m_d2dCtx->CreateSolidColorBrush(D2D1::ColorF(0.05f, 0.13f, 0.19f, 0.92f), &m_brushPanel);
+                m_dwriteFactory->CreateTextFormat(L"Consolas", nullptr, DWRITE_FONT_WEIGHT_BOLD,
+                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 34.0f, L"en-us", &m_fmtTitle);
+                m_dwriteFactory->CreateTextFormat(L"Consolas", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 22.0f, L"en-us", &m_fmtBody);
+            }
+        }
+        auto paths = xbprobe::UwpGetPaths();
+        m_version = paths.package_version;
+        for (const auto& h : xbprobe::UwpGetHostNames()) {
+            if (h.type == 1 && h.canonical_name != "127.0.0.1") { m_lanIp = h.canonical_name; break; }
+        }
     }
 
     void RenderHeartbeat() {
         if (!m_context || !m_rtv || !m_swapchain) return;
-        // Dark slate-teal idle; pulses emerald green for 600 ms on any probe request.
         uint64_t age = GetTickCount64() - xbprobe::g_last_probe_ms.load();
-        float pulse = (age < 600) ? (1.0f - static_cast<float>(age) / 600.0f) : 0.0f;
+        float pulse = (age < 800) ? (1.0f - static_cast<float>(age) / 800.0f) : 0.0f;
         float color[4] = {
-            0.035f + 0.04f * pulse,
-            0.095f + 0.35f * pulse,
-            0.145f + 0.12f * pulse,
+            0.032f + 0.025f * pulse,
+            0.075f + 0.18f * pulse,
+            0.115f + 0.07f * pulse,
             1.0f
         };
         m_context->OMSetRenderTargets(1, m_rtv.GetAddressOf(), nullptr);
         m_context->ClearRenderTargetView(m_rtv.Get(), color);
+
+        if (m_d2dCtx && m_d2dTarget && m_fmtTitle && m_fmtBody) {
+            auto mem = xbprobe::UwpGetMemoryStats();
+            double used_mb = mem.usage_bytes / (1024.0 * 1024.0);
+            double lim_mb = mem.limit_bytes / (1024.0 * 1024.0);
+            const char* mode_str = (lim_mb >= 4000.0) ? "GAME MODE" : "APP MODE";
+
+            char hdrBuf[256];
+            std::snprintf(hdrBuf, sizeof(hdrBuf),
+                "XBOX UWP PROBE v%s  |  http://%s:8765  |  %s  |  RAM: %.1f / %.0f MB  |  UP: %llus",
+                m_version.c_str(), m_lanIp.empty() ? "0.0.0.0" : m_lanIp.c_str(),
+                mode_str, used_mb, lim_mb, static_cast<unsigned long long>(xbprobe::GetUptimeMs() / 1000));
+            std::wstring wHdr = xbprobe::Utf8ToWide(hdrBuf);
+
+            auto lines = xbprobe::GetRecentLogLines(28);
+            std::string body;
+            body.reserve(4096);
+            for (const auto& ln : lines) {
+                body += ln;
+                body += "\n";
+            }
+            std::wstring wBody = xbprobe::Utf8ToWide(body);
+
+            m_d2dCtx->BeginDraw();
+            // Header bar
+            m_d2dCtx->FillRectangle(D2D1::RectF(48.0f, 36.0f, 1872.0f, 108.0f), m_brushPanel.Get());
+            m_d2dCtx->DrawRectangle(D2D1::RectF(48.0f, 36.0f, 1872.0f, 108.0f), m_brushGreen.Get(), 2.0f);
+            m_d2dCtx->DrawText(wHdr.c_str(), static_cast<UINT32>(wHdr.size()), m_fmtTitle.Get(),
+                               D2D1::RectF(68.0f, 48.0f, 1852.0f, 100.0f), m_brushGreen.Get());
+
+            // Live scrolling log console
+            m_d2dCtx->FillRectangle(D2D1::RectF(48.0f, 128.0f, 1872.0f, 1032.0f), m_brushPanel.Get());
+            m_d2dCtx->DrawRectangle(D2D1::RectF(48.0f, 128.0f, 1872.0f, 1032.0f), m_brushDim.Get(), 1.5f);
+            m_d2dCtx->DrawText(wBody.c_str(), static_cast<UINT32>(wBody.size()), m_fmtBody.Get(),
+                               D2D1::RectF(68.0f, 144.0f, 1852.0f, 1016.0f), m_brushText.Get());
+            m_d2dCtx->EndDraw();
+        }
+
         m_swapchain->Present(1, 0);
     }
 
     Platform::Agile<CoreWindow> m_window;
     bool m_closed = false;
+    std::string m_version;
+    std::string m_lanIp;
     ComPtr<ID3D11Device> m_device;
     ComPtr<ID3D11DeviceContext> m_context;
     ComPtr<IDXGISwapChain1> m_swapchain;
     ComPtr<ID3D11RenderTargetView> m_rtv;
+    ComPtr<ID2D1Factory1> m_d2dFactory;
+    ComPtr<ID2D1DeviceContext> m_d2dCtx;
+    ComPtr<ID2D1Bitmap1> m_d2dTarget;
+    ComPtr<ID2D1SolidColorBrush> m_brushGreen;
+    ComPtr<ID2D1SolidColorBrush> m_brushText;
+    ComPtr<ID2D1SolidColorBrush> m_brushDim;
+    ComPtr<ID2D1SolidColorBrush> m_brushPanel;
+    ComPtr<IDWriteFactory> m_dwriteFactory;
+    ComPtr<IDWriteTextFormat> m_fmtTitle;
+    ComPtr<IDWriteTextFormat> m_fmtBody;
 };
 
 ref class ProbeAppSource sealed : public IFrameworkViewSource {

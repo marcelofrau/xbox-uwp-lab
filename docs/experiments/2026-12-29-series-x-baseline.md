@@ -115,54 +115,81 @@ With `<rescap:Capability Name="packageManagement" />` declared in
   ZERO SSH, ZERO Device Portal!**
 - `FindPackages()` (all users) fails with `0x80070005` (`E_ACCESSDENIED`), as
   expected without admin elevation.
-- **MAJOR BREAKTHROUGH (`0.1.0.3`, `POST /api/probe/packagemanager/ops`):**
-  ```json
-  {
-    "add_package":    { "hr": "0x80073CF0", "error": "Não foi possível abrir o pacote." },
-    "remove_package": { "hr": "0x80073CF1", "error": "O pacote não foi encontrado." },
-    "app_list_entries": { "hr": "0x00000000", "count": 1 }
-  }
-  ```
-  - Neither `AddPackageAsync` nor `RemovePackageAsync` returned `E_ACCESSDENIED`
-    (`0x80070005`)! Both **passed OS capability authorization** and reached the
-    Appx deployment service (`0x80073CF0` = package file not found; `0x80073CF1`
-    = package not installed).
-  - `GetAppListEntriesAsync()` returned `0x00000000` (`count: 1`), enabling
-    direct app launching via `AppListEntry::LaunchAsync()`.
-  - **Consequence:** A native Xbox Dev Mode homebrew store (e.g., an on-console
-    `xb-homebrew-vault`) using the official `<rescap:Capability Name="packageManagement" />`
-    capability can **list, install, uninstall, and launch packages directly
-    without Device Portal loopback or SSH `checknetisolation`**! (Remaining check:
-    confirm whether `AddPackageAsync` accepts a real dev-signed `.msix` without
-    prior cert trust or requires cert install.)
+- **BREAKTHROUGH CONFIRMED END-TO-END (`0.1.0.5`, REAL `.msix` INSTALL & UNINSTALL!):**
+  Repacked a real self-signed test package (`XboxUwpLab.StoreTest_0.1.0.1_x64.msix`,
+  signed with `CN=XboxUwpLab Dev`), placed it in `LocalState`, and called
+  `PackageManager::AddPackageAsync` followed by `RemovePackageAsync` directly
+  from inside `xbox-probe` (with `<rescap:Capability Name="packageManagement" />`,
+  **zero loopback, zero SSH, zero Device Portal, no prior cert trust**):
+  - `AddPackageAsync(http://...)` → `0x80073CF0` (Appx service expects a local
+    `file:///` path, not plain HTTP; download to `LocalState` first!).
+  - **`AddPackageAsync(file:///Q:/.../LocalState/XboxUwpLab.StoreTest_0.1.0.1_x64.msix)`**
+    → **`ok: true`, `hr: 0x00000000`, `ext_hr: 0x00000000` in `4,897 ms`**!
+    Verified live in `InstalledPackages` (`XboxUwpLab.StoreTest_0.1.0.1_x64__z6wkybe4bv71c`,
+    `PackageOrigin: 5`).
+  - **`RemovePackageAsync("XboxUwpLab.StoreTest_0.1.0.1_x64__z6wkybe4bv71c")`**
+    → **`ok: true`, `hr: 0x00000000`, `ext_hr: 0x00000000` in `3,740 ms`**!
+  - **Architecture unlocked:** A 100% standalone on-console Xbox Dev Mode
+    homebrew store downloads `.msix` + dependency `.appx` over normal HTTPS
+    (`internetClient`) into `LocalState` and installs/updates/removes/launches
+    them directly via `Windows.Management.Deployment.PackageManager` — **no
+    loopback exemption, no SSH, no PC, survives reboots forever!**
 
 ---
 
-## 5. True Physical File-Cache Ceiling (`0.1.0.3`, `POST /api/probe/memory/cachesize`)
+## 5. Kernel-Level VM RAM Proof, Deep Memory APIs & 16 GB Bank-Switch (`0.1.0.4`–`0.1.0.5`)
 
-Testing whether Xbox Series X's extra ~11 GB of physical GDDR6 is available to
-the UWP VM's OS file cache (4,096 MB written & immediately re-read across 32 ×
-128 MB rolling windows in `TempState`):
+### Kernel Proof (`NtQuerySystemInformation(SystemBasicInformation)`, `POST /api/probe/memory/deep`)
+```json
+"nt_system_basic_info": {
+  "ntstatus": "0x00000000", "page_size": 4096,
+  "num_physical_pages": 1310720, "vm_physical_ram_mb": 5120,
+  "highest_phys_page": 2359295, "processors": 8
+}
+```
+- `1,310,720 × 4,096 = 5,368,709,120 bytes = 5,120 MB` **exact**. The Xbox
+  Hypervisor literally only exposes 5,120 MB of physical RAM into the UWP Game
+  Mode guest VM (the remaining ~10+ GB of the Series X's 16 GB GDDR6 are
+  hardware-fenced outside the VM).
+- **DXGI / D3D12 segments:** `LOCAL` budget = `4,147.2 MB` (`D3D12_MEMORY_POOL_L0`
+  succeeds, `L1` returns `0x80070057`); **`NON_LOCAL` budget = `0 MB`**.
+- **Special Win32 memory APIs:**
+  - `CreateFileMappingFromApp(INVALID_HANDLE_VALUE, PAGE_READWRITE | SEC_RESERVE, 16 GB)`
+    → **`ok: true` (`0`)** (sparse 16 GB anonymous reservation works!).
+  - `VirtualAllocFromApp(..., MEM_WRITE_WATCH)` → **`ok: true` (`0`)**
+    (hardware/OS dirty-page tracking works — ideal for emulator fastmem / SMC /
+    compressed-RAM paging!).
+  - `AllocateUserPhysicalPages` (AWE) → `1314` (`ERROR_PRIVILEGE_NOT_HELD`);
+    `GetPhysicallyInstalledSystemMemory` → `5` (`ERROR_ACCESS_DENIED`).
+- **`TempState` (`Q:\`) free space:** `16.08 GB` free of `30 GB` total.
 
-| Test | Private RAM Held | `mid_app_usage_mb` | Write Avg | Re-read Avg | Per-Window Re-read Range |
-| --- | --- | --- | --- | --- | --- |
-| `cachesize` (solo) | `0 MB` | `28.57 MB` | `375 MB/s` | **`290 MB/s`** | `102–513 MB/s` (NVMe SSD!) |
-| `cachesize` (+4 GB RAM) | `4,096 MB` | `4,132.53 MB` | `283 MB/s` | **`186 MB/s`** | `18–529 MB/s` (NVMe SSD!) |
+### 16 GB Rolling `file_map` & Hot In-View Knee (`0.1.0.4`–`0.1.0.5`)
+- **16 GB bank-switch sweep (`file_map --rolling-view`, 256 MB steps, `max=16384`):**
+  **Completed all `16,384 MB` (16.0 GB)** (`last_error=0`, `AppMemoryUsage` flat
+  at **`28.59 MB`**, `level=0`)!
+- **Hot in-view `file_map` read bandwidth while holding `4,096 MB` private RAM
+  (`4,202 MB` `AppMemoryUsage`):**
+  `128 MB`: **`11,694 MB/s`**, `256 MB`: `6,788 MB/s`, `512 MB`: **`10,512 MB/s`**,
+  `768 MB`: **`11,501 MB/s`**, **`1,024 MB`**: **`9,823 MB/s`** (`app_usage_mb =
+  4,202.79 MB`)!
+- **4 GB rolling `file_map` (`cachesize`, 32 × 128 MB windows):** drops to
+  **`186–513 MB/s`** once working set exceeds the 5,120 MB VM's free physical
+  RAM and spills to the NVMe SSD.
 
-**Definitive architectural conclusion on >5 GB RAM on Xbox Series X UWP:**
-- The Xbox Hypervisor fences the UWP Game Mode VM to its **~5.1 GB physical RAM
-  partition**; the other ~10+ GB of the Series X's 16 GB GDDR6 are **not**
-  exposed to the UWP OS file cache.
-- Therefore, **you cannot obtain 8 GB of 14 GB/s GDDR6 WorkRAM in UWP**:
-  - **Fast GDDR6 WorkRAM + D3D12 GPU:** hard cap of **`~5,031 MB` usable** at
-    **`14.6–16.1 GB/s`**.
-  - **Small hot `file_map` cache (256 MB kept mapped):** **`12.0–14.7 GB/s`**
-    at only `~0.5 MB` app-RAM cost.
-  - **Large `file_map` bank-switching (1 GB simultaneously mapped, 4–8 GB+
-    backing file on `TempState` NVMe):** **`186–513 MB/s`** SSD-backed paging
-    with near-zero impact on `AppMemoryUsage` (`~2 MB` per 1 GB mapped) — ideal
-    for streaming large ROMs, CHDs, texture packs, and cold caches, but **not**
-    a replacement for hot 14 GB/s WorkRAM.
+**Definitive architectural summary for heavy emulators (Eden, Kyty, etc.):**
+- **Hard physical GDDR6 ceiling in UWP:** **`5,120 MB`** (`~5,031 MB` usable
+  private + D3D12). No legitimate UWP API can raise the hypervisor's 5,120 MB VM
+  memory map.
+- **Best legitimate ways to handle >5 GB guest footprints inside UWP:**
+  1. **Hot WorkRAM + GPU** in `~4.2–4.8 GB` private RAM (`14.6–16.1 GB/s`).
+  2. **Up to `1,024 MB` simultaneous `file_map`** (or **16 GB+ rolling NVMe
+     bank-switching** via `VirtualAlloc2FromApp` placeholders + `file_map`,
+     `~200–513 MB/s` cold / `9.8–14.1 GB/s` hot while fitting inside VM RAM) for
+     ROMs, CHDs, shaders, texture caches, and cold guest pages.
+  3. **In-process cold-page compression (LZ4/zstd) driven by `MEM_WRITE_WATCH`**
+     (now proven working on Xbox OS `26100.9691`!) + `DiscardVirtualMemory` /
+     `OfferVirtualMemory` to pack 7–8 GB of sparse/compressible guest RAM into
+     the 5 GB physical GDDR6 budget without hitting SSD latency.
 
 ---
 

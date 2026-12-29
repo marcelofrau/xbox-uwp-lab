@@ -289,10 +289,16 @@ def dispatch_tool(name: str, args: dict[str, Any], default_host: str, default_po
         return call_xbox(host, port, "POST", "/api/probe/memory/combined", args, timeout=180.0)
     if name == "xbox_memory_cachesize":
         return call_xbox(host, port, "POST", "/api/probe/memory/cachesize", args, timeout=180.0)
+    if name == "xbox_memory_deep":
+        return call_xbox(host, port, "POST", "/api/probe/memory/deep", args, timeout=180.0)
     if name == "xbox_packagemanager":
         return call_xbox(host, port, "POST", "/api/probe/packagemanager", {})
     if name == "xbox_packagemanager_ops":
         return call_xbox(host, port, "POST", "/api/probe/packagemanager/ops", {})
+    if name == "xbox_package_install":
+        return call_xbox(host, port, "POST", "/api/probe/packagemanager/install", {"uri": args["uri"]}, timeout=120.0)
+    if name == "xbox_package_remove":
+        return call_xbox(host, port, "POST", "/api/probe/packagemanager/remove", {"full_name": args["full_name"]}, timeout=120.0)
     if name == "xbox_network_adapters":
         return call_xbox(host, port, "GET", "/api/probe/network/adapters")
     if name == "xbox_network_loopback":
@@ -375,8 +381,12 @@ def main() -> int:
     cs.add_argument("--private-mb", type=int, default=0)
     cs.add_argument("--total-mb", type=int, default=4096)
     cs.add_argument("--step-mb", type=int, default=128)
+    md = sub.add_parser("memory-deep")
+    md.add_argument("--private-mb", type=int, default=0)
     sub.add_parser("packagemanager")
     sub.add_parser("packagemanager-ops")
+    pi = sub.add_parser("package-install"); pi.add_argument("--uri", required=True)
+    pr = sub.add_parser("package-remove"); pr.add_argument("--full-name", required=True)
     sub.add_parser("adapters")
     sub.add_parser("loopback")
     nc = sub.add_parser("connect")
@@ -437,8 +447,11 @@ def main() -> int:
             "total_mb": getattr(args, "total_mb", 4096),
             "step_mb": getattr(args, "step_mb", 128),
         }),
+        "memory-deep": ("xbox_memory_deep", {"private_mb": getattr(args, "private_mb", 0)}),
         "packagemanager": ("xbox_packagemanager", {}),
         "packagemanager-ops": ("xbox_packagemanager_ops", {}),
+        "package-install": ("xbox_package_install", {"uri": getattr(args, "uri", "")}),
+        "package-remove": ("xbox_package_remove", {"full_name": getattr(args, "full_name", "")}),
         "adapters": ("xbox_network_adapters", {}),
         "loopback": ("xbox_network_loopback", {}),
         "connect": ("xbox_network_connect", {"target_host": getattr(args, "target_host", ""), "target_port": getattr(args, "target_port", 11443), "proto": getattr(args, "proto", "tcp"), "timeout_ms": getattr(args, "timeout_ms", 2000)}),

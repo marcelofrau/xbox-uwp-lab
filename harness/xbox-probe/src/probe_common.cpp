@@ -246,6 +246,18 @@ std::string GetLogsJson(uint64_t since_seq) {
     return os.str();
 }
 
+std::vector<std::string> GetRecentLogLines(size_t max_lines) {
+    std::lock_guard<std::mutex> lock(g_log_mu);
+    std::vector<std::string> out;
+    size_t start = (g_logs.size() > max_lines) ? (g_logs.size() - max_lines) : 0;
+    out.reserve(g_logs.size() - start);
+    for (size_t i = start; i < g_logs.size(); ++i) {
+        const auto& e = g_logs[i];
+        out.push_back("[" + std::to_string(e.t_ms) + "ms][" + e.level + "][" + e.tag + "] " + e.msg);
+    }
+    return out;
+}
+
 uint64_t GetUptimeMs() { return GetTickCount64() - g_start_ms; }
 
 double QpcNowUs() {
