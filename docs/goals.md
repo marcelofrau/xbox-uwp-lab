@@ -2,64 +2,73 @@
 
 ## Context
 
-The maintainer has a Xbox Series X in Developer Mode and a corporate Windows 11
-workstation with no SDK and no C++ toolchain installed. A personal desktop has a
-working SDK setup, but the corporate machine is where day-to-day work happens.
+This repository started in September 2026 to answer three foundational questions
+before porting any C++ or Rust software to Xbox Series X|S Developer Mode (UWP):
+could the toolchain build UWP cleanly, what does the platform actually allow and
+forbid, and could SDL3 and Rust survive contact with an AppContainer?
 
-Two shipping projects already exist and work — `x-files-uwp` (a gamepad-first
-file manager, C#/XAML UWP) and `xb-homebrew-vault` (an Avalonia/.NET 10 client
-that manages the console over Device Portal). Both are in stabilization. Neither
-is a goal here.
+By December 2026, **all Phase 1 questions are answered — not merely by hello-world
+spikes, but by multiple full emulators shipping on retail Xbox Series X|S**
+(`Ymir`, `gopher64`, `dosbox-pure-uwp`, `scummvm-uwp`, `x-files-uwp`,
+`xb-homebrew-vault`).
 
-The real ambition is to move into C/C++ and Rust ports for Xbox Dev Mode UWP.
-That ambition is currently blocked on two unknowns: whether this machine can be
-made to build UWP at all under corporate licensing constraints, and whether Rust
-can target UWP in a way that survives contact with the platform.
+`xbox-uwp-lab` is now a **living systems-engineering handbook and R&D hub** for
+Xbox Dev Mode UWP: recording verified console measurements, production port
+patterns (C++20, Rust `std`, Vulkan via Mesa Dozen, Dual-View RW/RX dynarecs,
+XAudio2 DRC, physical optical CD-ROMs), tracking in-progress ports (`mame-uwp`),
+and designing the next-generation **Agent-Driven Xbox Probe Harness**.
 
-## Objectives
+---
 
-1. **Prove the environment.** Reach a state where a UWP appx can be compiled and
-   packaged on this machine, or establish definitively that it cannot and record
-   the fallback.
-2. **Map the platform.** Produce a sourced, non-speculative reference for what
-   Xbox Dev Mode UWP forbids — memory, dynamic code generation, filesystem,
-   process lifecycle — so port feasibility can be judged from evidence rather
-   than folklore.
-3. **Map the ecosystem.** Document the SternXD/worleydl toolchain (`uwp-dep`,
-   `SDL3-uwp`, `mesa-uwp`, `meson-uwp`) precisely enough to know what is already
-   solved and reusable.
-4. **Two spikes.** A C++/SDL3 hello world running on the console, and a Rust
-   hello world running on the console. These are the acceptance tests for
-   objectives 1 and 3.
+## Phase 1 Objectives — Completed (Sep–Dec 2026)
+
+- [x] **Prove the environment.** Provisioned MSVC `v145` + Windows SDK
+  `10.0.26100.0` locally and validated unattended `windows-2025` GitHub Actions
+  MSIX release pipelines across `Ymir`, `gopher64`, and `dosbox-pure-uwp`.
+  Licensing basis documented in [environment.md](environment.md).
+- [x] **Map the platform from evidence.** Measured Game Mode (`5,120 MB`) vs.
+  App Mode (`~1 GB`), solved the Xbox tile-launch kill (`scummvm-uwp` `58a476e`),
+  discovered the SDL3 WASAPI deadlock → XAudio2 DRC pattern, mapped retail
+  `SraKmd_arden` D3D12 caps (`sm=0x64`, `native16=0`), solved retail `RX -> RW`
+  failure with Dual-View RW/RX JIT mapping, and proved physical optical CD-ROM
+  streaming.
+- [x] **Prove SDL3 + C++20 on Xbox (Spike 1).** Superseded by shipping
+  [`Ymir`](targets/ymir.md) (`uwp-v0.4.4.1440`) and
+  [`gopher64`](targets/gopher64.md) (`uwp-v1.2.6.925`).
+- [x] **Prove Rust + Vulkan + Dynarec on Xbox (Spike 2).** Superseded by
+  shipping [`gopher64`](targets/gopher64.md) (`uwp-v1.2.6.925`): Tier-3
+  `x86_64-uwp-windows-msvc` `staticlib` with full `std` + `parallel-rdp` over
+  Mesa Dozen (`marcelofrau/mesa-uwp`) + 12k-LoC Dual-View RW/RX VR4300/RSP
+  dynarec running at ~60 VI/s.
+
+---
+
+## Phase 2 Objectives — Active (Dec 2026+)
+
+1. **Keep the handbook authoritative and sourced.** Every new Xbox discovery,
+   OS regression, Mesa Dozen commit, or toolchain pitfall gets distilled here
+   with `repo/file:line` and commit citations so future ports start from truth
+   rather than folklore.
+2. **Build the Agent-Driven Xbox Probe Harness** ([probe-harness.md](probe-harness.md)).
+   A minimal, hardened UWP probe app combining Winsock2 HTTP/JSON endpoints
+   (`:8765`) + embedded Lua 5.4 dynamic scripts (`uwp-xray-depot` pattern) +
+   PC-side MCP bridge (`xbox-probe-mcp`) so AI agents can empirically test
+   undocumented UWP APIs, driver capabilities, memory ceilings, and OS limits
+   directly on Series X|S hardware and write verified findings back to this lab.
+3. **Unblock MAME UWP** ([targets/mame.md](targets/mame.md)). Finish M0
+   (`0.237` `SUBTARGET=arcade`, 8 errors left), restore UWP OSD forward to
+   `0.289`, and apply the proven Dual-View RW/RX DRC allocator.
+
+---
 
 ## Non-goals
 
-- Modifying, maintaining, or extending `x-files-uwp` or `xb-homebrew-vault`.
-- Starting any of the three candidate ports. Research only.
-- Shipping anything to a store. Dev Mode sideload is the only distribution path
-  considered.
-- ARM64 targets. Xbox Series consoles are x64; ARM64 is not relevant.
-
-## Definition of done
-
-The environment objective is done when all four hold:
-
-- `cl.exe` compiles a UWP-targeted translation unit on this machine.
-- `makeappx.exe` and `signtool.exe` produce a signed `.msix`/`.appxbundle`.
-- That package installs on the Series X over Device Portal and launches.
-- The licensing basis is recorded in writing. **Done** — see
-  [environment.md](environment.md): Community on the open-source carve-out, valid
-  for as long as the projects stay OSI-licensed.
-
-The spikes are done when an SDL3 window and a Rust-authored process each render
-or log from the console, with the exact reproduction steps committed here.
-
-## Sequencing
-
-Environment provisioning comes first, then the SDL3 spike (conventional, lowest
-risk, validates the whole chain), then the Rust spike (highest risk, and only
-meaningful once the C++ chain is known good — because the Rust path depends on
-the same MSVC linker and the same appx packaging).
-
-Port dossiers are written opportunistically as research surfaces, and no port
-work begins until the spikes pass.
+- Modifying, maintaining, or merging the shipping port repositories into this
+  hub. Each port keeps its own repository; `xbox-uwp-lab` stays the central
+  knowledge base (and optional home for probe harness specifications/tooling if
+  approved).
+- Microsoft Store submission. Dev Mode sideloading is the sole distribution
+  target.
+- ARM64 console targets. Xbox Series X|S hardware is x64 (Zen 2, AVX2).
+- Sandbox escape or security-control bypasses. All research stays strictly
+  within sanctioned Xbox Developer Mode UWP APIs and capabilities.

@@ -194,13 +194,17 @@ a `/ZW` `main()` is not a real UWP activation entry point; it exists only to pro
 the toolchain, not to run on the console. Full output and rationale in
 [environment.md — Smoke test](environment.md#smoke-test-compile-and-link-an-appcontainer-binary).
 
-## 6. Ready for Spike 1
+## 6. Ready to build
 
-At this point the environment objective in [goals.md](goals.md) is met on the
-toolchain side. Next is [spikes/sdl3.md](spikes/sdl3.md) — building the existing
-`SDL3-uwp` sample unmodified, packaging it, and deploying it to the console over
-Device Portal. That step needs the console's IP and Developer Mode already
-enabled; nothing further on this machine.
+At this point the Build Tools UWP toolchain is verified end to end. Next:
+
+- Follow [port-recipe.md](port-recipe.md) for the current C++20 / Rust / Vulkan
+  Dozen / XAudio2 UWP project blueprint.
+- For Rust (`x86_64-uwp-windows-msvc` `staticlib` via `RUSTC_BOOTSTRAP=1` +
+  `-Z build-std=std,panic_abort`), see [rust-uwp.md](rust-uwp.md).
+- For historical spike verification records (both passed and superseded by
+  shipping `Ymir` and `gopher64`), see [spikes/sdl3.md](spikes/sdl3.md) and
+  [spikes/rust.md](spikes/rust.md).
 
 ## Rolling back
 

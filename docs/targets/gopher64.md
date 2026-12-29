@@ -1,89 +1,88 @@
-# Target dossier — gopher64
+# Target Dossier — gopher64 (SHIPPED: `uwp-v1.2.6.925`)
 
-**Status: deferred.** Research only. Blocked behind [the Rust spike](../spikes/rust.md).
+**Status: SHIPPED and verified on retail Xbox Series X|S.**
 
-Nintendo 64 emulator written in Rust. Local clone at
-`D:\workspace\_non_work_\gopher64`, upstream `gopher64/gopher64`.
+In September 2026, this dossier concluded `gopher64` was *"the least likely to
+succeed soon"* because of three seemingly fatal blockers: Tier-3 Rust `std`,
+Vulkan (`parallel-rdp`), and N64 dynamic recompilation under UWP W^X. By
+December 2026, **all three blockers were solved and shipped together** at locked
+~60 VI/s on retail Xbox Series hardware.
 
-## Current state
+- Repository: [`marcelofrau/gopher64`](https://github.com/marcelofrau/gopher64)
+  (local clone `F:\workspace\gopher64`, fork of `gopher64/gopher64` `1.2.6`)
+- Latest shipped release: **`uwp-v1.2.6.925`** (HEAD `e7d0afa`, build number
+  `925` in `uwp/build_number.txt:1`)
+- Companion Mesa fork: [`marcelofrau/mesa-uwp`](https://github.com/marcelofrau/mesa-uwp)
+  (branch `gopher64/dzn-xbox`, HEAD `f73a118f147`)
 
-- Rust, `Cargo.toml` edition 2024, pinned by `rust-toolchain.toml`, with a `build.rs`.
-- `crate-type = ["cdylib", "rlib"]`.
-- SDL3 for windowing, input, and audio.
-- `parallel-rdp` for graphics — **Vulkan**.
-- slint for the GUI.
-- **No UWP support, and none documented.** The only non-desktop conditional
-  compilation is `cfg(target_os = "android")` at `Cargo.toml:43,51`.
+---
 
-## Why it is interesting
+## How All Three "Fatal Blockers" Were Conquered
 
-1. **It is the Rust test case.** Everything in [rust-uwp.md](../rust-uwp.md) exists
-   because of this target. Porting it would prove the Rust-on-UWP architecture
-   end to end.
-2. **`crate-type` already includes `cdylib`.** The crate is structured to be
-   consumed as a library rather than only as a binary, which is the shape the
-   C++/WinRT-shell architecture needs. Switching to or adding `staticlib` should be
-   mechanical.
-3. **SDL3 again**, so `uwp-dep` and `SDL3-uwp` apply — though from Rust rather than
-   C++, which means an FFI layer instead of direct linkage.
+| September 2026 Blocker | December 2026 Shipped Solution | Deep-Dive Doc |
+| --- | --- | --- |
+| **1. Tier-3 Rust `std`** (`x86_64-uwp-windows-msvc`) | Builds cleanly on pinned stable `rustc 1.100.1` via `RUSTC_BOOTSTRAP=1` + `-Z build-std=std,panic_abort` + `clang-cl` (`target-cpu=x86-64-v3`, `tune-cpu=znver2`), linked as `staticlib` into a C++17 UWP host with `dumpbin /imports` audit. Full `std`, `tokio`, `reqwest`/`rustls`/`ring`, and WebRTC/GGRS netplay work on Xbox. | [rust-uwp.md](../rust-uwp.md) |
+| **2. Vulkan (`parallel-rdp`)** | Loaded directly via `LoadPackagedLibrary(L"vulkan_dzn.dll", 0)` -> `negotiate(5)` -> `vk_icdGetInstanceProcAddr` (bypassing `vulkan-1.dll`) against Xbox-patched **Mesa Dozen (`vulkan_dzn.dll`)** + Microsoft-signed `dxil.dll` (`1.9.2602.17`). Fixed the RDNA2 DXIL `readnone` atomic DCE bug (`0dba19b733d`), `native16=0` `optimize_nir` hang, `WRITE_COMBINE` + `WRITE_BACK`/`clflush` readbacks (`rdp_sync` -> `0.04 ms`), and indirect dispatch copies (`1.086 -> 0.027 ms`). | [vulkan-dozen.md](../vulkan-dozen.md) |
+| **3. Dynarec under W^X** | Custom ~12,154-LoC pure-Rust x86-64 **VR4300 + RSP block dynarec** (zero extra Cargo deps, `std::mem::offset_of!`, 500M-insn × 7-ROM lockstep oracle) backed by **Dual-View RW/RX section mapping** (`CreateFileMappingFromApp` + two `MapViewOfFileFromApp` views), bypassing retail Xbox's `RX -> RW` re-protection failure. 256 MiB VR4300 + 32 MiB RSP arenas, 0 flushes. | [dynarec-jit.md](../dynarec-jit.md) |
 
-## Why it is the hardest of the three, despite being the most wanted
+---
 
-Three independent blockers, any one of which is sufficient to stop the port.
+## Shipped Architecture
 
-1. **Tier 3 `std`.** `x86_64-uwp-windows-msvc` has no precompiled `std`; it must be
-   built with `-Z build-std` on nightly. Whether that still compiles is unknown, and
-   it is the first thing the Rust spike measures.
-2. **Vulkan.** `parallel-rdp` is a Vulkan renderer. `mesa-uwp` provides gallium
-   **d3d12** and no llvmpipe; its Vulkan story is the experimental dozen layer. Both
-   Dolphin and PPSSPP compiled Vulkan out of their UWP builds rather than fight it —
-   see [stack-inventory.md](../stack-inventory.md). Replacing `parallel-rdp` means
-   giving up gopher64's defining feature, and keeping it means betting on dozen.
-3. **The dependency tree.** Every transitive crate must compile for a Tier 3 UWP
-   target and avoid APIs the AppContainer forbids. slint in particular is a whole
-   GUI toolkit and would have to be cut entirely — the UWP frontend has to be the
-   C++/WinRT shell, not slint.
+```mermaid
+flowchart TD
+    HOST["C++17 UWP Host (uwp/gopher64-uwp.vcxproj)
+    VS 2026 v145, AVX2, StackReserveSize=8388608
+    /ZW ONLY on uwp/host/main.cpp (LocalFolder, FileOpenPicker)"] --> SHELL["ImGui Frontend Shell (imgui_impl_sdlrenderer3)
+    Library grid, box art, netplay rooms, settings
+    Torn down before game launch (1 CoreWindow = 1 swapchain)"]
+    HOST -->|"C ABI: gopher64_uwp_main"| RUST["Rust Core staticlib (x86_64-uwp-windows-msvc)
+    Edition 2024, rustc 1.100.1, -Z build-std=std,panic_abort"]
+    RUST --> JIT["VR4300 + RSP x86-64 Block Dynarec (~12.1k LoC)
+    Dual-View RW/RX Arena (256 MiB + 32 MiB), Flat Soft-TLB,
+    virtual jr_cache, SMC strikes, spin/semaphore fast-service"]
+    RUST --> VK["parallel-rdp / Granite -> Direct ICD Loader
+    vulkan_dzn.dll (marcelofrau/mesa-uwp) + dxil.dll -> Xbox D3D12"]
+    RUST --> PAUSE["In-Game Pause Overlay (D-45)
+    CPU-rasterized ImGui alpha-blended at VI boundary"]
+    HOST --> AUD["Native XAudio2 + DRC + Short-Gap Concealment
+    & Pitch-Preserving Time Stretch (D-08/D-37/D-41)"]
+    HOST --> PROBE["HTTP Probe Server (:8765)
+    /status, /perf, /mode?dynarec=0|1|2, /logs, remote control"]
 
-There is also a **JIT question**: N64 emulation at playable speed generally implies
-dynamic recompilation, which runs into W^X. See
-[devmode-limitations.md](../devmode-limitations.md). Whether gopher64 interprets or
-recompiles has not been checked and should be, since it changes the difficulty
-substantially.
-
-## Realistic shape, if attempted
-
-Not a port of gopher64 so much as a re-hosting of its core:
-
-```
-C++/WinRT shell          activation, CoreWindow, D3D12 swapchain, gamepad
-      │  C ABI
-      ▼
-gopher64 core as staticlib   CPU, RCP, memory, no slint, no SDL3 main loop
-      │
-      ▼
-graphics: replaced or routed through the shell's D3D12
+    style HOST fill:#1f6feb,color:#fff
+    style RUST fill:#238636,color:#fff
+    style JIT fill:#9e6a03,color:#fff
+    style VK fill:#9e6a03,color:#fff
 ```
 
-That is upstream surgery, not a wrapper. The "wrap, don't fork" principle from
-[port-recipe.md](../port-recipe.md) does not apply cleanly here because the parts
-that need removing (slint, the SDL3 main loop, Vulkan) are load-bearing.
+---
 
-## Order of investigation
+## Verified Retail Xbox Series Performance
 
-Cheapest disqualifying question first.
+Measured on retail Xbox Series hardware (`gopher64/docs/xbox-port/26-dynarec-checklist.md:40-42,161-221`):
 
-1. Run the Rust spike. If Tier 3 `std` does not build and a `no_std` core is
-   required, gopher64 is effectively out — an emulator of this size will not be
-   `no_std` without enormous work.
-2. Determine whether gopher64 has a non-`parallel-rdp` software or simpler renderer
-   path. If not, the graphics problem is unsolved and there is no plan.
-3. Determine interpreter versus dynarec, and cross-reference the W^X measurement
-   from [the SDL3 spike](../spikes/sdl3.md).
-4. Only then estimate.
+- **Super Mario 64:** `59.86–60.0 VI/s` (`0` frames > 20 ms at 1×; `60.0 VI/s` at
+  2× Sharp Bilinear)
+- **Mario Kart 64:** `59.90 VI/s`
+- **Cruis'n USA (race):** `32–40.5 VI/s` (interpreter) → **`59.85 VI/s`**
+  (`0` frames > 33 ms; RSP halved `9.37 -> 4.64 ms`; indirect pool
+  `1.086 -> 0.0271 ms`)
+- **Cruis'n World:** `59.45 VI/s` (`0` frames > 33 ms)
+- **GoldenEye 007:** `43.2 VI/s` (interpreter) → **`58.05 VI/s`** (`rdp_sync`
+  `0.04 ms` avg)
+- **Perfect Dark:** `~35 VI/s` (interpreter) → **`52.8 VI/s`** (`174 MiB` arena
+  peak, `0` flushes, `~1,100 / 5,120 MB` RAM)
+- **Netplay (D-46):** WebRTC (`matchbox_socket`) + `ggrs` + Nostr TLS relays
+  verified live Xbox↔PC over Wi-Fi and 5G with `0` desyncs.
 
-## Honest assessment
+---
 
-The most attractive target and the least likely to succeed soon. It should stay on
-the list as the thing the Rust work is aimed at, but any Rust-on-UWP proof should be
-demonstrated on the hello-world spike first. A smaller Rust emulator — Game Boy, NES,
-CHIP-8 — would be a far better second step than jumping to N64.
+## Upstream Fidelity & CI Discipline
+
+- `main` mirrors `upstream/main`; port code lives on `uwp/main` with positive
+  gating (`cfg(target_vendor = "uwp")`, `#ifdef GOPHER64_UWP`, `// UWP-PORT: (D-xx)`).
+- `.github/workflows/uwp.yml` (`windows-2025`) installs matching `clang-cl`,
+  caches `SDL3-uwp` and SHA-pinned Mesa Dozen + `dxil.dll`, builds Rust + host
+  `.vcxproj`, enforces `audit-imports.ps1`, and packages `uwp-vX.Y.Z.R` draft
+  releases with `VCLibs` and `Install.ps1`.

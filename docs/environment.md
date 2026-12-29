@@ -1,5 +1,60 @@
 # Environment
 
+Machine audits, verified UWP toolchains (local and CI), production build
+pitfalls, and the historical corporate-workstation licensing record.
+
+**Updated 2026-12-29:** Primary development has moved to the personal desktop
+(`YODA`) plus GitHub Actions (`windows-2025`), with multiple C++20 and Rust UWP
+emulators (`Ymir`, `gopher64`, `dosbox-pure-uwp`, `scummvm-uwp`) building and
+shipping signed `.msix` releases end to end. The original September 2026
+corporate-workstation (`W11-4NSYSB4`) audit and licensing analysis is preserved
+below for reference.
+
+---
+
+## Current Active Setup (`YODA` — Personal Desktop, Audited 2026-12-29)
+
+On a personal workstation, Visual Studio Community operates under Microsoft's
+unconditional **Individual License** (no OSI open-source condition required,
+though all projects remain GPL-3.0 / OSI by policy).
+
+| Component | State |
+| --- | --- |
+| Host | `YODA` (personal Windows 11 desktop; sibling repos in `H:\Workspace` and `F:\workspace`) |
+| Visual Studio Community 2026 | `18.13.12514.329` (`v145`) — primary toolset for `Ymir`, `gopher64`, `dosbox-pure-uwp 1.1.0`, `x-files-uwp`, `mesa-uwp` |
+| Visual Studio Community 2022 + Build Tools 2022 | `17.14.38010.16` (`v143`) — legacy/compatibility projects (`dosbox-pure-unleashed-uwp`, `mame-uwp` M0, `UWP-SampleApp`) |
+| Rust | `rustc 1.100.1` (`stable-x86_64-pc-windows-msvc` active default), `nightly-x86_64-pc-windows-msvc`, pinned `1.99.1`/`1.100.1` + `rust-src` for Tier-3 `x86_64-uwp-windows-msvc` (`RUSTC_BOOTSTRAP=1` + `-Z build-std=std,panic_abort`) |
+| LLVM / `clang-cl` | Installed for Rust `x86_64-uwp-windows-msvc` C/C++ builds (`gopher64`) and `eden-xbox` |
+| CMake / Python / Meson | CMake `4.5.2`; Python `3.14` venv (`Mako`, `PyYAML`, `packaging`, `PLY`) + `meson-uwp` (`1.11.2`) for `mesa-uwp` |
+| GitHub Actions CI | `windows-2025` runners shipping draft `.msix` + `VCLibs` release ZIPs (`Ymir/.github/workflows/uwp.yml`, `gopher64/.github/workflows/uwp.yml`, `dosbox-pure-uwp`) |
+
+### Production Build-Environment Traps Learned (Sep–Dec 2026)
+
+1. **`VisualStudioVersion=18.0` leaks into VS 2022 builds:** Running a VS 2022
+   (`v17`) build inside a shell initialized for VS 2026 (`v18`) breaks MSBuild
+   targets (`F:\workspace\docs\xbox-uwp-ecosystem.md:292`). Always start a clean
+   shell or clear `VisualStudioVersion`.
+2. **Older VS-bundled `clang-cl` triggers `STL1000`:** When compiling C++ with
+   `clang-cl` against newer MSVC 2026 STL headers (as in `gopher64`), select the
+   newest standalone LLVM `clang-cl` matching the toolchain rather than VS's
+   bundled copy (`gopher64/scripts/uwp/build.ps1:29-33`).
+3. **Strip `\store` from `LIB` during Cargo builds:** Cargo needs desktop import
+   libs while building `std`/build scripts; strip trailing `\store` segments for
+   Cargo and let MSBuild perform the Store CRT link (`gopher64/scripts/uwp/common.ps1:48-55`).
+4. **Standalone `rustc` shadowing `rustup`:** Pin `RUSTC` to
+   `<rustup-sysroot>\bin\rustc.exe` to avoid `E0514` crate metadata mismatches.
+5. **`LNK1201` PDB lock:** Happens if Visual Studio still holds an active debug
+   session while running CLI builds (`gopher64/docs/xbox-port/memory-handoff.md:124,199`).
+6. **NTFS junctions break AppX registration:** Do not place UWP staging/output
+   directories behind NTFS junctions (`gopher64/scripts/uwp/common.ps1:57-63`).
+7. **`fxc.exe` and `dxc.exe` paths:** Prefer Windows SDK `dxc.exe` (paired with
+   `dxil.dll`) so DXIL shaders are pre-signed at build time (`Ymir` D5/D6);
+   `fxc.exe` lives under `Windows Kits\10\bin\<sdkver>\x64\fxc.exe`.
+
+---
+
+## Historical Corporate Workstation Audit (`W11-4NSYSB4`, 2026-09-08)
+
 Audit of the corporate workstation, the exact gap to a working UWP build, and the
 licensing constraint that gates provisioning.
 

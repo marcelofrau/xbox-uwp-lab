@@ -1,248 +1,128 @@
-# Toolchain ecosystem inventory
+# Ecosystem & Toolchain Inventory
 
-The SternXD / worleydl / aerisarn circle has already solved a large part of the
-"get a C++ graphical app onto Xbox UWP" problem. This is what each piece actually
-provides, verified against the cloned sources rather than their READMEs.
+What actually exists and ships across the Xbox Dev Mode UWP ecosystem as of
+December 2026 — verified directly against local clones in `H:\Workspace` and
+`F:\workspace`, separating upstream community foundations from battle-tested
+forks and shipping apps.
 
-Paths relative to `D:\workspace\_non_work_\`.
+---
 
-## uwp-dep — the keystone binary depot
+## 1. Shipped Xbox UWP Portfolio (`marcelofrau`)
 
-`uwp-dep\README.md`: "A mini-depot repository to house dependencies required by
-various UWP ports/projects."
+All active, GPL-3.0 / open-source projects validated on retail Xbox Series X|S:
 
-**x64 only.** Layout is `x64/{bin,lib,include}` plus `lic/`. There is no `arm64`
-directory, no toolchain file, and no MSBuild props. That is fine — Xbox Series
-consoles are x64.
-
-Consumption is via CMake. `uwp-dep\CMakeLists.txt` is `project(uwpDepot NONE)` and
-declares four `SHARED IMPORTED GLOBAL` targets — `GLFW3`, `LIBUWP`, `SDL2`,
-`SDL3` — each wired with `IMPORTED_LOCATION` → `x64/bin/<dll>`, `IMPORTED_IMPLIB`
-→ `x64/lib/<lib>`, and `INTERFACE_INCLUDE_DIRECTORIES` → `x64/include`.
-
-So a consumer does:
-
-```cmake
-add_subdirectory(uwp-dep)
-target_link_libraries(app PRIVATE SDL3 LIBUWP)
-```
-
-`Starfox64Recomp-uwp\uwp\CMakeLists.txt:11-15` pulls it in via `FetchContent` from
-`github.com/worleydl/uwp-dep`.
-
-### Contents of `x64/bin`
-
-| DLL | Size | Notes |
-| --- | --- | --- |
-| `SDL3.dll` | 1.6 MB | SDL 3.2.18 |
-| `SDL2.dll` | 1.2 MB | |
-| `libgallium_wgl.dll` | 12.7 MB | Mesa 25.1.1, the actual GL implementation |
-| `opengl32.dll` | 41 KB | Mesa's WGL shim, **not** the system one |
-| `dxil.dll` | 1.4 MB | Microsoft-signed DXIL validator |
-| `glfw3.dll` | 346 KB | |
-| `libuwp.dll` | 60.5 KB | The UWP glue layer — see below |
-| `z-1.dll` | 82.5 KB | zlib |
-
-Only four import libraries exist in `x64/lib`: `SDL2.lib`, `SDL3.lib`,
-`libglfw3dll.lib`, `libuwp.lib`. Mesa, `dxil`, and zlib ship without import libs
-because they are pure runtime drop-ins placed beside the app binary — UWP packages
-every DLL inside the app anyway.
-
-**PE verification.** All are PE32+ `0x8664`. The APPCONTAINER bit
-(`dllcharacteristics 0x1160`) is set on `SDL2`, `SDL3`, `libgallium_wgl`,
-`libuwp`, `opengl32`, and `z-1`. It is **not** set on `glfw3.dll` (`0x160`) or
-`dxil.dll` (`0x4160`, Microsoft-signed). Worth knowing before trusting `glfw3` in
-a store-mode package.
-
-`opengl32.dll` imports only `libgallium_wgl.dll`, `VCRUNTIME140_APP.dll`, and
-`api-ms-win-*` — confirming it is the Mesa shim and that everything links the
-**App CRT**, not the desktop CRT.
-
-### `libuwp` — the glue layer
-
-`libuwp.lib` exports exactly:
-
-```
-uwp_GetBundleFilePath   uwp_GetBundlePath      uwp_GetRefreshRate
-uwp_GetScreenSize       uwp_GetWindowReference uwp_PickAFile
-uwp_ProcessEvents       uwp_RegisterGamepadCallbacks
-uwp_SetupHDR
-```
-
-This is the minimum viable UWP host surface: get the CoreWindow, get real screen
-size, pump events, wire gamepads, open a file picker, set up HDR. An embedded PDB
-path reveals the origin — `G:\dev\uwp\Zelda64Recomp\vs2022-uwp\x64\Release\libuwp\libuwp.pdb`
-— so it was extracted from the Zelda64Recomp UWP work.
-
-`Starfox64Recomp-uwp\src\main\support.cpp:6-8` shows the consumption idiom:
-
-```cpp
-extern "C" __declspec(dllimport) void uwp_PickAFile(char* path);
-```
-
-One commit is worth noting for behaviour: `6bacc41` "libuwp: Cache refresh rate so
-apps can poll heavily without killing performance".
-
-## SDL3-uwp — the WinRT backend, resurrected
-
-Branch `uwp-3.4.16`, three commits on top of upstream `fa2c02bb6`.
-
-Upstream SDL3 **deleted** WinRT support. `include/SDL3/SDL_platform_defines.h:374`
-changes the `#if WINAPI_FAMILY_WINRT` body from
-`#error Windows RT/UWP is no longer supported in SDL` to
-`#define SDL_PLATFORM_WINRT 1`. This fork brings the SDL2 backend forward.
-
-The main commit `7a7e54b5d` is **133 files, +10413/−309**, adding backends under
-`src/core/winrt/`, `src/video/winrt/`, `src/audio/wasapi/SDL_wasapi_winrt.cpp`,
-`src/filesystem/winrt/`, `src/locale/winrt/`, `src/misc/winrt/`,
-`src/power/winrt/`, `src/main/winrt/`, plus WinRT variants of the D3D11 and D3D12
-renderers.
-
-New public API in `include/SDL3/SDL_system.h`: `SDL_WinRT_Path`,
-`SDL_WinRT_DeviceFamily` (`UNKNOWN`/`DESKTOP`/`MOBILE`/`XBOX`),
-`SDL_GetWinRTFSPath()`, `SDL_GetWinRTDeviceFamily()`.
-
-Notable internal adaptations, each a symptom of a platform restriction:
-
-- `src/io/SDL_iostream.c:124` — WinRT uses `CreateFile2` with
-  `CREATEFILE2_EXTENDED_PARAMETERS` instead of `CreateFileW`.
-- `src/loadso/windows/SDL_sysloadso.c:40-45` — "WinRT only publicly supports
-  LoadPackagedLibrary() for loading .dll", so `handle = (void *)LoadPackagedLibrary(wstr, 0);`
-- `CMakeLists.txt` gates on CMake's builtin `WINDOWS_STORE`, defines
-  `SDL_BUILDING_WINRT=1` and `WINAPI_FAMILY=WINAPI_FAMILY_APP`, adds `/ZW` and
-  `-EHsc`, disables DirectInput, DSound, D3D9, sensors, and `loadso`.
-- **The CRT swap**, which is the single most transferable detail: link deps become
-  `vccorlib$<$<CONFIG:Debug>:d>.lib msvcrt$<$<CONFIG:Debug>:d>.lib` with matching
-  `/nodefaultlib:` entries, replacing `kernel32 user32 gdi32 …` entirely.
-
-Ships `VisualC-WinRT/SDL-UWP.sln` and `SDL-UWP.vcxproj` (573 lines, **x64 only**,
-`ApplicationType=Windows Store`, `ApplicationTypeRevision=8.2`), plus a
-`testdraw/` sample with its own `Package.appxmanifest` — **the natural starting
-point for the SDL3 spike.**
-
-Documentation: a new 438-line `docs/README-winrt.md`. This is the best written
-source of UWP restrictions in the whole reference set; quoted heavily in
-[devmode-limitations.md](devmode-limitations.md).
-
-### Xbox resolution handling
-
-Commit `4df9707d5` "WinRT/UWP: Xbox TV output via GetWindowSize" adds
-`WINRT_GetGamingDeviceMaxResolution()` mapping device model to resolution:
-
-| Model | Resolution |
-| --- | --- |
-| Xbox One, One S | 1920x1080 |
-| Series S | 2560x1440 |
-| One X, Series X, devkits | 3840x2160 |
-| Non-Microsoft vendor | 3840x2160 |
-| Query failure | 1920x1080 |
-
-This exists because **CoreWindow lies on Xbox** — see the display section of
-[devmode-limitations.md](devmode-limitations.md).
-
-## mesa-uwp — OpenGL as gallium d3d12 behind WGL
-
-Single commit `34732bbc2`, "UWP: Add support for UWP and Xbox compatibility", by
-Edoardo Canepa with worleydl and SternXD as co-authors. 63 files, +1163/−76.
-
-**There is no software rasterizer.** `meson.options` sets
-`gallium-drivers=['d3d12']`, `llvm='disabled'`, and string analysis of the shipped
-`libgallium_wgl.dll` finds `d3d12` 33 times, `zink` 7, `radeonsi` 6, `virgl` 1,
-and **zero** hits for `llvmpipe`, `softpipe`, `lavapipe`, or `swr`. OpenGL on Xbox
-here means "translated to D3D12", full stop.
-
-Vulkan is also present as `libvulkan_dzn` (dozen, `microsoft-experimental`),
-requiring `dxil.dll`.
-
-Build invocation, from its `README.rst` — note it requires the meson fork:
-
-```
-python3 meson.py setup build_release --wipe --backend=vs --uwp --buildtype=release \
-  -Dcpp_std=vc++17 -Dcpp_args=["'/D _XBOX_UWP'"] -Dc_args=["'/D _XBOX_UWP'"] \
-  -Db_pch=false -Dc_winlibs=[] -Dcpp_winlibs=[]
-```
-
-The interesting engineering is `src/gallium/winsys/uwp/gdi_uwp.cpp` (161 lines),
-which **reimplements the GDI functions UWP removed** — `GetDC`, `ReleaseDC`,
-`GetClientRect`, `DestroyWindow`, `GetPixelFormat`, `DescribePixelFormat`,
-`SetPixelFormat`, `WindowFromDC`, `CreateWindowEx`, `AdjustWindowRectEx` — and
-exports them from `libgallium_wgl` so EGL can call them. `GetClientRect` becomes
-`0,0,uwp_get_width(),uwp_get_height()`; `WindowFromDC` returns the CoreWindow
-`IUnknown*` cast to `HWND`; `CreateWindowEx` returns `NULL` with the comment:
-
-> `/*There is only a single corewindow in our model, and we don't even have control over it*/`
-
-`src/util/uwp_util.cpp` provides `uwp_get_window_reference/height/width` and
-`is_running_on_xbox()` (checks `AnalyticsInfo::VersionInfo().DeviceFamily() == L"Windows.Xbox"`).
-Size queries must be marshalled to the UI thread:
-
-> `/* This function must be performed within UI thread, otherwise it will cause a crash in specific cases https://github.com/libretro/RetroArch/issues/13491 */`
-
-Presentation goes through
-`src/gallium/winsys/d3d12/wgl/d3d12_wgl_framebuffer_uwp.cpp` (279 lines) using
-`CreateSwapChainForCoreWindow`, two buffers, `ALLOW_TEARING`, `FLIP_SEQUENTIAL`.
-
-**Version skew to be aware of:** the depot ships Mesa 25.1.1 while the `mesa-uwp`
-source tree is at 26.2.2. The prebuilt binary is older than the source.
-
-## meson-uwp — a `--uwp` builtin option
-
-Single commit `8961a3e3f`, four files, +78/−6. **No cross files.** It adds `uwp` as
-a builtin meson option (readonly, default `false`) and teaches
-`mesonbuild/backend/vs2010backend.py` to emit UWP project properties:
-`AppContainerApplication`, `ApplicationType=Windows Store`, `AppxPackage`,
-`GenerateWindowsMetadata`, `WindowsTargetPlatformVersion` + `MinVersion`,
-`ApplicationTypeRevision=10.0`.
-
-It also handles the `/ZW` subtlety correctly: `/ZW` is swallowed from the raw
-argument list and re-emitted as `<CompileAsWinRT>true</CompileAsWinRT>`, while
-every other target gets `<CompileAsWinRT>false</CompileAsWinRT>` plus
-`<PrecompiledHeader>NotUsing</PrecompiledHeader>`. UWP non-static link args get
-the `/nodefaultlib:vccorlib(d) /nodefaultlib:msvcrt(d)` + explicit
-`vccorlib(d).lib msvcrt(d).lib` treatment.
-
-This exists essentially to build `mesa-uwp`. It is not a general-purpose need
-unless a target uses meson.
-
-## Who actually consumes what
-
-An important correction to the assumption that these repos form one stack — they
-mostly do not.
-
-| Project | uwp-dep | SDL3-uwp | mesa-uwp |
+| Project | Latest Release / State | Stack | Key Platform Milestones |
 | --- | --- | --- | --- |
-| `Starfox64Recomp-uwp` | yes, via `FetchContent` | — | — |
-| `dolphin` | **no** | yes, as a git submodule | **no** |
-| `ppsspp` | **no** | **no** | **no** |
-| `RetroArch` | — | — | no — bundles patched ANGLE instead |
+| [**gopher64**](https://github.com/marcelofrau/gopher64) | **`uwp-v1.2.6.925`** (Shipped) | Rust `1.100.1` (`x86_64-uwp-windows-msvc` `staticlib`), `SDL3-uwp`, `parallel-rdp` over **Mesa Dozen (Vulkan 1.2)**, XAudio2 DRC, ImGui | First shipping Tier-3 Rust `std` + Vulkan Dozen + Dual-View RW/RX VR4300/RSP dynarec (~60 VI/s), WebRTC/GGRS netplay |
+| [**Ymir**](https://github.com/marcelofrau/Ymir) | **`uwp-v0.4.4.1440`** (Shipped) | C++20, `SDL3-uwp 3.4.16`, native **D3D12** + HLSL SM 6.0 CRT, XAudio2 DRC, Saturn BIOS Shell UI | Native D3D12 Sega Saturn, **physical Xbox optical CD-ROM streaming** (99.98% hit @ 60 fps), REST probe `:8765` |
+| [**dosbox-pure-uwp**](https://github.com/marcelofrau/dosbox-pure-uwp) | **`v1.1.0.265`** (Shipped) | C++ (VS 2026 `v145`), D3D11, XAudio2 DRC (`±0.5%`), HTTP `ProbeServer` (`:9090–9099`) | x86 dynarec enabled (`VirtualAllocFromApp`/`VirtualProtectFromApp`), Dual-View origin, Edge-spoof mouse research |
+| [**scummvm-uwp**](https://github.com/marcelofrau/scummvm-uwp) | **`v2026.4.1.162`** (Shipped) | C/C++, RetroArch UWP shell + ScummVM libretro core (`2026.4.1git`), D3D11 / Mesa GL, XAudio2 | Solved the Xbox tile-launch kill (ODS on libco stack + early `Activate` + async boot) |
+| [**x-files-uwp**](https://github.com/marcelofrau/x-files-uwp) | Active (Shipped) | C#/XAML UWP (VS 2026), Win32 P/Invoke (`*FromAppW`) | Gamepad-first file manager; canonical reference for `FindFirstFileExFromAppW` + `GetLogicalDrives` |
+| [**xb-homebrew-vault**](https://github.com/marcelofrau/xb-homebrew-vault) | Active (Shipped) | C# / .NET 10 / Avalonia desktop client | Device Portal `:11443` manager, SSH/SFTP, loopback exemption GUI, Emulation Revival catalog |
+| [**StarfighterUWP**](https://github.com/marcelofrau/StarfighterUWP) | Active | WebView2 / WebGL2 | Browser remake study packaged for Xbox UWP |
+| [**mame-uwp**](https://github.com/marcelofrau/mame-uwp) | In progress (`0.237` snapshot) | C++, GENie + `uwp_nozw.ps1` | Converged `1876 -> 8` compile errors toward `SUBTARGET=arcade`; restore plan targets `0.289` |
 
-`dolphin`'s `.gitmodules` points `Externals/SDL/SDL` at
-`https://github.com/SternXD/SDL3-uwp.git`, and its
-`Source/DolphinWinRT/DolphinWinRT.vcxproj` project-references
-`Externals\SDL\SDL\VisualC-WinRT\SDL-UWP.vcxproj`. It consumes nothing else from
-the depot, and grep finds zero hits for `uwp-dep`, `mesa`, `glfw`, or
-`libgallium`.
+---
 
-`ppsspp` is fully self-contained — a per-module `*_UWP.vcxproj` for every
-component (`CoreUWP`, `CommonUWP`, `GPU_UWP`, `UI_UWP`, `zlib_UWP`, and a dozen
-more) and its own `UWP/UWPHelpers/` storage layer. It is also the **only** project
-in the set whose UWP project targets both x64 and ARM64.
+## 2. Core Libraries & Translation Layers
 
-**Conclusion.** `uwp-dep` + `SDL3-uwp` is the reusable core for new work.
-`mesa-uwp` is only needed if a target genuinely requires desktop OpenGL and cannot
-be moved to D3D. `meson-uwp` is only needed to build Mesa itself.
+### `marcelofrau/mesa-uwp` (`gopher64/dzn-xbox`, HEAD `f73a118f147`) — Vulkan 1.2 & OpenGL 4.6 over D3D12
+- Fork of `SternXD/mesa-uwp` (`26.2.2` base `34732bbc207`) hardened specifically
+  for **retail Xbox Series X|S Vulkan via Mesa Dozen (`vulkan_dzn.dll`)**.
+- Statically links `spirv_to_dxil`; requires Microsoft-signed `dxil.dll`
+  (tested SDK `1.9.2602.17`).
+- Adds critical Xbox fixes absent upstream: DXIL `atomicBinOp` `readnone` fix
+  (`0dba19b733d`), `native16=0` narrow storage + `optimize_nir` loop fix,
+  `WRITE_COMBINE` uploads + `WRITE_BACK` `HOST_CACHED` readbacks with
+  `_mm_clflush` (`533a26e1dd8`), indirect dispatch copy skip (D-35,
+  `00b0f45aeb9`), `CastingFullyTyped` for `MUTABLE` images, sync2 legacy
+  barriers, `ALLOW_TEARING=0`, `MESA_LOG_FILE`.
+- Also continues to supply OpenGL 4.6 (`opengl32.dll` + `libgallium_wgl.dll` +
+  `gdi_uwp.cpp` shim) for GL ports. Full details in
+  [vulkan-dozen.md](vulkan-dozen.md).
 
-## Graphics backend reality check
+### `meson-uwp` (`1.11.2`, commit `0379d79b...`)
+- Adds `--uwp` to Meson's Visual Studio backend (`--backend vs2026` / `vs2022`),
+  emitting `AppContainerApplication`, `ApplicationType=Windows Store`,
+  per-file `/ZW` handling, and Store CRT `/nodefaultlib` swaps. Required to
+  build `mesa-uwp`.
 
-Every mature port in the set converged on **D3D**, and compiled the alternatives
-out:
+### `SDL3-uwp` (`SternXD/SDL3-uwp`, branch `uwp-3.4.16`)
+- Resurrects WinRT/UWP support deleted from upstream SDL3 (`SDL_PLATFORM_WINRT`,
+  WinRT video/gamepad/filesystem/D3D11/D3D12/main).
+- **Version note:** `Ymir` vendors `release-uwp-3.4.16` (`ddd5d4f9`, prebuilt as
+  DLL to isolate `/ZW`), and `gopher64` ships `SDL3.dll` + `SDL3_ttf.dll`
+  `3.4.16`. Older workspace clone `F:\workspace\SDL3-uwp` is on `uwp-3.4.14`.
+- **Two mandatory runtime rules:**
+  1. Set `SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "1")` before `SDL_Init` (XInput &
+     HIDAPI are disabled).
+  2. **Never use `SDL_OpenAudioDeviceStream` (WASAPI)** on Xbox — it deadlocks
+     permanently; replace with native synchronous XAudio2.
 
-- `dolphin` — `Source/VSProps/Base.Dolphin.props:45-46` gates `HAS_OPENGL` on
-  `WINRT_XBOX==0` and does the same for `HAS_VULKAN`. Dolphin-UWP is D3D12/D3D11
-  only.
-- `ppsspp` — `Core/Config.cpp:1573` `// Enforce D3D11.` with
-  `iGPUBackend = (int)GPUBackend::DIRECT3D11;`, and `:566` `IsBackendEnabled`
-  rejects anything non-D3D11.
+### `uwp-dep` (`worleydl/uwp-dep`)
+- Prebuilt x64 binary depot (`SDL3.dll`, `SDL2.dll`, `libgallium_wgl.dll`,
+  `opengl32.dll`, `dxil.dll`, `glfw3.dll`, `libuwp.dll`, `z-1.dll`) consumable
+  via CMake `FetchContent`.
+- **Freshness warning:** Ships older Mesa (`25.1.1`) and `SDL3` (`3.2.18`), and
+  `glfw3.dll` lacks the PE `APPCONTAINER` bit (`0x160`). For modern Vulkan
+  (`vulkan_dzn.dll`) or `SDL3 3.4.16`, build from `marcelofrau/mesa-uwp` and
+  `SDL3-uwp` `3.4.16` (or fetch pinned release artifacts as `gopher64/scripts/uwp/fetch-dozen.ps1` does).
 
-Take this seriously when planning a port: OpenGL via Mesa is available but is the
-road less travelled, and the two most mature emulator ports both abandoned it.
+### `libuwp` (`worleydl/libuwp`, HEAD `a24bbaf`)
+- Tiny C UWP glue library (`libuwp.h`): `uwp_GetActualSize`, `uwp_GetScreenSize`,
+  `uwp_GetRefreshRate` (cached), `uwp_GetWindowReference`, `uwp_GetBundlePath`,
+  `uwp_PickAFile`, `uwp_ProcessEvents`, `uwp_RegisterGamepadCallbacks`,
+  `uwp_SetupHDR`, and **`uwp_LoadLibrary`** (workaround for MT DLLs loading
+  sibling DLLs).
+
+### `UWP-ImGui-Frontend` (`danprice142` / `marcelofrau/UWP-ImGui-Frontend`, **0BSD**)
+- Reusable C++20 controller-first Dear ImGui frontend kit with zero emulator
+  core dependency: responsive 1280×720+ home shell, Library table, split
+  Settings/Graphics views, `CoreTextEditContext` Xbox on-screen keyboard,
+  `FutureAccessList` storage picker, ScreenScraper + ES-DE metadata +
+  `PasswordVault`, 8-player visual controller mapper, atomic profile store, and
+  standalone D3D12 + WGI `UWP-SampleApp` (`F:\workspace\UWP-ImGui-Frontend\README.md`).
+
+### Diagnostics: Built-In HTTP REST Probe vs. `uwp-xray-depot`
+- **Built-in Winsock2 HTTP/JSON probe** (proven in `Ymir` `:8765`, `gopher64`
+  `:8765`, `dosbox-pure-uwp 1.1.0` `:9090–9099`): zero external runtime deps,
+  easy curl/PowerShell/agent automation (`/api/health`, `/api/perf`, `/api/logs`,
+  `/api/mode`, header-gated control).
+- **[`uwp-xray-depot`](https://github.com/marcelofrau/uwp-xray-depot)** (MIT,
+  C++17): TCP JSON on ports `9000–9009`, `spdlog` 5-session rotation, **embedded
+  Lua 5.4 sandboxed REPL** on main thread with live C++ variable binding
+  (`bind`/`bind_struct`), integrates with `xb-homebrew-vault`. Heavier for
+  shipping emulators, ideal as the dynamic scripting engine inside
+  [probe-harness.md](probe-harness.md).
+
+### Other Community & Reference UWP Components
+- **`Vulkan-Loader`** (`LOADER_WINRT_APP=1`): compiles for UWP, but strips
+  registry/adapter ICD discovery (`loader_windows.c:671-729`); production Vulkan
+  ports bypass it and load `vulkan_dzn.dll` directly via `LoadPackagedLibrary`.
+- **`ashes-vk-uwp` (`momo-AUX1`)**: Vulkan 1.0-over-D3D11 starter harness;
+  limited to SM 5.0 via SPIRV-Cross without timeline semaphores — not suitable
+  for modern compute Vulkan renderers like `parallel-rdp`.
+- **`love-xbox-uwp` (`caorthann-celt`)**: LÖVE 11.5 as UWP DLL with optional
+  ANGLE, HTTP downloads, and **LuaJIT enabled** (pinned UWP-compatible revision,
+  x64 only).
+- **`raylib-uwp` (`worleydl`)** & **`glfw-uwp` (`worleydl`)**: UWP-adapted
+  game/windowing libraries (`uwp-compat` / `uwp-3.4`).
+- **Community ecosystem reference:** `SternXD` (`mesa-uwp`, `meson-uwp`,
+  `SDL3-uwp`, `uwp-dep`, `dawn-uwp`, `SternXD-wiki`), `worleydl` (`libuwp`,
+  `glfw-uwp`, `raylib-uwp`, `plume-uwp`), `danprice142` (`UWP-ImGui-Frontend`,
+  `Cemu-Libretro`, `Azahar-UWP`, `xenia-canary-uwp`), `caorthann-celt`
+  (`love-xbox-uwp`, `SDL-uwp-gl`, OpenMW), `momo-AUX1` (`Ashes`, `UWP.js`,
+  `wgpu`/`bevy` UWP), `juanresendiz813` (`eden-xbox`, uses `clang-cl`).
+
+---
+
+## 3. Who Consumes What (Updated Reality)
+
+| Project | Windowing | Graphics | Audio | Dynarec / JIT | Diagnostics |
+| --- | --- | --- | --- | --- | --- |
+| **`Ymir`** | `SDL3-uwp 3.4.16` (DLL) | Native **D3D12** (+ HLSL CRT) | Native **XAudio2 + DRC** | None (interpreter) | HTTP REST `:8765` |
+| **`gopher64`** | `SDL3-uwp 3.4.16` + ImGui | **Vulkan 1.2 via Mesa Dozen** | Native **XAudio2 + DRC** | **Dual-View RW/RX** (VR4300 + RSP) | HTTP REST `:8765` |
+| **`dosbox-pure-uwp`** | C++/CX CoreWindow | Native **D3D11** | Native **XAudio2 + DRC** | **`VirtualAllocFromApp` / `Protect`** | HTTP `ProbeServer` `:9090–9099` |
+| **`scummvm-uwp`** | SDL2-UWP / RetroArch shell | Native **D3D11** (+ Mesa GL plan) | XAudio2 | None | File log + VEH |
+| **`dolphin`** | `SDL3-uwp` (submodule) | Native **D3D12 / D3D11** | — | JIT | — |
+| **`ppsspp`** | Self-contained `*_UWP.vcxproj` | Native **D3D11** | — | W^X JIT | — |

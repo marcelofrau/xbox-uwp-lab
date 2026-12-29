@@ -1,104 +1,98 @@
-# Signing and deploying to the console
+# Signing, Packaging, and Deploying to Xbox Dev Mode
 
-Visual Studio's remote debugger is documented as unreliable for Xbox UWP
-(`dosbox-pure-uwp\README.md:373`), so the appx-over-Device-Portal path is the
-primary one. Fortunately this is well trodden and scripted in several reference
-projects.
+Visual Studio's remote debugger disconnects frequently and masks tile-launch
+bugs (1 GB App Mode cap, unhandled `OutputDebugString` exceptions), so
+**Device Portal REST (`:11443`) + built-in HTTP diagnostic probes (`:8765`)** is
+the proven primary development and release loop across `Ymir`, `gopher64`,
+`dosbox-pure-uwp`, `scummvm-uwp`, and `x-files-uwp`.
 
-## Signing
+---
 
-Every project in the reference set uses a self-signed certificate. Two practices,
-one better than the other:
+## 1. Signing & Certificates
 
-- **Committed `.pfx`** — `XBSX2\pcsx2-uwp\pcsx2-uwp_TemporaryKey.pfx`. Convenient,
-  poor hygiene.
-- **Generated and gitignored** — `x-files-uwp\scripts\package.ps1` creates
-  `certs\xfiles.pfx` with password `dev` and `.gitignore`s `*.pfx`, `*.cer`, and
-  `certs/`. `scummvm-uwp` does the same with `certs\dosbox-uwp.pfx`
-  (`docs\DISCOVERIES.md:194-197`). **Adopt this.**
+- **Generate and gitignore the `.pfx`** (never commit private keys). Both
+  `x-files-uwp`, `Ymir`, and `gopher64` generate a self-signed cert (or accept
+  `PUBLISHER` / `CERTIFICATE` overrides) and `.gitignore` `*.pfx`, `*.cer`, and
+  `certs/`.
+- The certificate subject **must match `Identity Publisher` in
+  `Package.appxmanifest` verbatim**, or signing/install fails.
+- **Exact RDN order trap (critical for identity spoofing, e.g. Edge mouse
+  allowlist):** OpenSSL drops `S=` and MSIX reverses RDNs — pass
+  `/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Corporation`
+  and verify the unpacked `AppxManifest.xml` matches, else install fails with
+  `0x8007000B` (`dosbox-pure-uwp/docs/mouse-xsupport/04-xbox-identity-and-mouse.md`).
+- **PC sideloading trust:** Import the `.cer` elevated into both
+  `LocalMachine\Root` and `LocalMachine\TrustedPeople`, else `0x800B0109`.
+- **Xbox trust:** Install the `.cer` via Device Portal → Certificates (or
+  `xb-homebrew-vault`) if an installed package does not appear on Dev Home.
 
-The certificate's subject must match the manifest `Publisher` exactly, or signing
-fails. Note that `x-files-uwp` ships `Publisher="CN=ChangeMe"` — a placeholder that
-must agree with whatever the generated cert uses.
+---
 
-### PC-side trust
+## 2. Build Numbering & WFP Firewall Refresh Trap
 
-Only needed if installing on a Windows PC as well as the console. From
-`Mega-Man-X8-16-bit-uwp-edition\docs\Licoes_do_Port_Godot3_para_UWP_Xbox.md:74`:
+Track the 4th MSIX version component in a dedicated `build_number.txt` (as in
+`Ymir/apps/ymir-sdl3/uwp/build_number.txt` and `gopher64/uwp/build_number.txt`):
 
-> `O erro 0x800B0109 no PC indica que o certificado autoassinado não foi confiado… foi necessário importá-lo, com elevação, em LocalMachine\Root e LocalMachine\TrustedPeople.`
->
-> ("Error 0x800B0109 on PC means the self-signed certificate wasn't trusted…
-> it had to be imported, elevated, into LocalMachine\Root and
-> LocalMachine\TrustedPeople.")
+- **Auto-increment on every build** (reverted on failure; `-NoBump` for quick
+  A/B runs), pruning old packages to keep only the last two.
+- **Why this matters on Xbox (`Ymir` D29):** When adding network capabilities
+  (`privateNetworkClientServer` / `internetClientServer`) to an existing package
+  identity, Xbox may **not refresh AppContainer WFP firewall rules** unless the
+  package version number increments!
+- **Identity rename warning:** Changing `Identity Name` resets the Dev Home
+  `App type: Game` toggle back to `App` (1 GB cap) and isolates `LocalState`
+  (`scummvm-uwp/docs/XBOX-TILE-LAUNCH-KILL.md`).
 
-### Console-side trust
+---
 
-Install the `.cer` through Device Portal → Certificates. `x-files-uwp\docs\DEPLOY-XBOX.md`
-notes this is what to do when a package installs but the app does not appear.
+## 3. Standard Release Packaging & CI (`windows-2025`)
 
-## Device Portal protocol
+Both `Ymir/.github/workflows/uwp.yml` and `gopher64/.github/workflows/uwp.yml`
+converged on the same unattended release pipeline:
 
-The most precisely documented account is `scummvm-uwp\docs\DISCOVERIES.md:198-214`.
-Details that cost someone time:
+1. **Tag convention:** `uwp-vX.Y.Z.R` (avoids colliding with upstream `v*`
+   workflows; validates `X.Y.Z` matches `CMakeLists.txt` / `Cargo.toml`).
+2. **Pre-package gate:** Run `audit-imports.ps1` (`dumpbin /imports`) to reject
+   forbidden desktop DLLs or Debug CRTs.
+3. **Self-contained release ZIP (published as a GitHub Draft Release):**
+   - `<app>_<version>_x64.msix` (signed)
+   - `<app>.cer`
+   - `Dependencies\x64\Microsoft.VCLibs.x64.14.00.appx` (required on PC; Xbox
+     Dev Mode usually does not need VCLibs uploaded separately,
+     `docs/xbox-uwp-ecosystem.md:14`)
+   - `Install.ps1` & `INSTALL.md`
+   - `LICENSE` / third-party notices
+   - Separate `_symbols.zip` containing PDBs (including `vulkan_dzn.pdb` if
+     shipping Mesa Dozen).
 
-- Endpoint is `https://<xbox-ip>:11443` — **not** 10343. Confirmed by
-  `xb-homebrew-vault\XBVault\Models\XboxConnection.cs:9`, which defaults to 11443.
-- A CSRF token must be obtained from a first `GET /api/os/info` and replayed on
-  subsequent requests.
-- Install is `POST /api/app/packagemanager/package?package=<file>`, multipart.
-- Launch is `POST /api/taskmanager/app`.
-- The package-list response field is `InstalledPackages`, **not** `Packages`.
-- Self-signed TLS means certificate validation must be bypassed deliberately.
+---
 
-Additional endpoints, from `xb-homebrew-vault\XBVault\Services\XboxPackageService.cs`:
+## 4. Device Portal REST Protocol (`https://<xbox-ip>:11443`)
 
-| Endpoint | Purpose |
+| Detail | Verified Behavior |
 | --- | --- |
-| `GET /api/app/packagemanager/packages` | list installed (`:43-45`) |
-| `POST|DELETE /api/app/packagemanager/package?package=…` | install / uninstall (`:92`, `:478`) |
-| `GET /api/app/packagemanager/state` | poll install progress (`:586-626`) |
-| WebSocket, `https://`→`wss://` | performance telemetry (`XboxAuthService.cs:295`) |
+| Port & TLS | `https://<xbox-ip>:11443` (**not** 10343); self-signed TLS (skip cert verify deliberately). |
+| CSRF | First `GET /api/os/info` returns the `CSRF-Token` cookie; replay as `X-CSRF-Token` header on all `POST`/`DELETE` calls. |
+| List packages | `GET /api/app/packagemanager/packages` — array field is `InstalledPackages`, **not** `Packages`. |
+| Install / Uninstall | `POST /api/app/packagemanager/package?package=<file>` (multipart) / `DELETE .../package?package=<fullName>`. |
+| Poll install state | `GET /api/app/packagemanager/state`. |
+| Launch app | `POST /api/taskmanager/app`. |
+| Common error codes | `0x80073D02` / `0x80073CF3` (dependency in use or duplicate PFN); `0x8007000B` (publisher/cert RDN mismatch); `0x800B0109` (untrusted cert on PC). |
 
-Error codes worth pre-handling, from the same file: `0x80073D02` and `0x80073CF3`
-indicate a dependency is in use. The service tracks a "dependency settle" state and
-gives up on never-resolving `0x80073D02` cases. It also takes care never to kill the
-Dev Mode shell, IdleScreen, dashboard, or a running game (`:313, 645, 669, 721`).
+---
 
-Accepted package extensions: `.appx`, `.msix`, `.zip`, `.msixbundle`, `.appxbundle`.
-Bundles have no root `AppxManifest.xml`, so identity comes from
-`AppxMetadata/AppxBundleManifest.xml` — see
-`xb-homebrew-vault\XBVault\Services\XboxResponseParser.cs:35-38`.
+## 5. Recommended Iteration & Observability Loop
 
-## Existing tooling to reuse rather than rewrite
-
-- `dosbox-pure-uwp\scripts\deploy-xbox.ps1` — reads `XBOX_IP` / `XBOX_USER` /
-  `XBOX_PASS` from `.env` and does the whole upload-and-launch. The most directly
-  copyable script.
-- `x-files-uwp\scripts\package.ps1` — cert generation plus MSIX location under
-  `AppPackages/<name>_<version>_x64_<Config>_Test`.
-- `x-files-uwp\.github\workflows\ci.yml` — a working end-to-end CI that restores,
-  builds native code, runs MSBuild, packages, and publishes on tags. The reference
-  for the CI-first fallback described in [environment.md](environment.md).
-- **`xb-homebrew-vault` itself** — a GUI that already does install, uninstall,
-  process management, SSH/SFTP browsing, and loopback exemption. For manual
-  iteration this is likely faster than any script, and it is already the
-  maintainer's own tool.
-
-## Loopback exemption
-
-AppContainer blocks localhost. Needed if the app talks to a local sidecar — which
-the log sidecar in [devmode-limitations.md](devmode-limitations.md) does.
-
-Helpers: `dosbox-pure-uwp\scripts\loopback-exempt.ps1`,
-`x-files-uwp\tools\liberate-loopback.ps1` / `.sh`, and the GUI equivalent in
-`xb-homebrew-vault` (`LoopbackExemptViewModel`).
-
-## Suggested loop for this project
-
-1. Build and package locally, or in CI if licensing blocks local MSVC.
-2. Deploy with `xb-homebrew-vault` for manual runs, and a copied
-   `deploy-xbox.ps1` for scripted runs.
-3. Observe through a TCP log sidecar, not the debugger. `xb-homebrew-vault` already
-   discovers agents on ports 9000-9009.
-4. Add the loopback exemption once, per package family.
+1. **Build locally (VS 2026 `v145`) or via GitHub Actions (`windows-2025`).**
+2. **Deploy** via `scripts/deploy-xbox.ps1` (`.env` with `XBOX_IP` / `XBOX_USER`
+   / `XBOX_PASS`) or [**`xb-homebrew-vault`**](https://github.com/marcelofrau/xb-homebrew-vault)
+   (GUI for install/uninstall, App/Game mode, SSH/SFTP, loopback exemption).
+3. **Always verify cold launch from the Xbox Dev Home tile** (`debugger: absent`)
+   after any startup, memory, or threading change.
+4. **Observe over LAN via the built-in Winsock2 HTTP/JSON probe** (port `8765`
+   in `Ymir` and `gopher64`; `9090–9099` in `dosbox-pure-uwp 1.1.0`), or use
+   `uwp-xray-depot` (`9000–9009`, TCP + Lua 5.4 REPL) / the planned
+   [Xbox Probe Harness](probe-harness.md) for interactive dynamic experiments.
+5. **Loopback exemption** (`CheckNetIsolation` via `loopback-exempt.ps1` or
+   `xb-homebrew-vault`) is only required for localhost-to-localhost connections on
+   the same machine.

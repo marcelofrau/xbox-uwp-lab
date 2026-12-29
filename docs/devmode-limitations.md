@@ -1,417 +1,320 @@
-# Xbox Dev Mode UWP limitations
+# Xbox Dev Mode UWP Limitations & Platform Findings
 
-Sourced from the working ports cloned alongside this repository. Every claim
-below is either quoted from a file in that reference set, or explicitly flagged
-as unverified. Paths are relative to `D:\workspace\_non_work_\`.
+Sourced from working ports shipped and tested on retail Xbox Series X|S
+hardware across `gopher64`, `Ymir`, `scummvm-uwp`, `dosbox-pure-uwp`,
+`x-files-uwp`, `mesa-uwp`, `SDL3-uwp`, `dolphin`, `ppsspp`, `XBSX2`,
+`RetroArch`, and `xenia-canary-uwp`.
 
-## Memory and the app-vs-game mode split
+Every claim below is either measured on retail hardware, quoted from a verified
+source file, or explicitly flagged as still open.
 
-The maintainer reports roughly **5 GB available in game mode** on a Series X in
-Dev Mode. That figure is **not corroborated anywhere in the reference set** and
-should be treated as field experience pending measurement.
+---
 
-What the reference set does document is the *mechanism* rather than the numbers —
-`dosbox-pure-uwp\docs\filebrowser\README.md:299-301`:
+## 1. Memory, Game Mode vs. App Mode, and Thread Stack
 
-> ```
-> - expandedResources is optional for file browser but needed for
->   Game Mode on Xbox (exclusive CPU cores + >=4GB memory).
->   Without it, emulator runs in "app mode" with fewer resources.
-> ```
+- **Measured retail Xbox RAM ceiling:**
+  - **Game Mode** (`<rescap:Capability Name="expandedResources" />` + Dev Home
+    `App type: Game`): **`5,120 MB` (5 GB)** usable RAM, verified via
+    `AppMemoryManager` in `gopher64` (e.g., *Perfect Dark* with a 256 MiB JIT
+    arena peaked at `~1,100 / 5,120 MB`; *Cruis'n USA* used `869.8 MB`,
+    `gopher64/docs/xbox-port/26-dynarec-checklist.md:221`, `memory-handoff.md:59`).
+  - **App Mode** (default when installed without switching to Game): **`~1 GB`**
+    cap — and on Xbox One, App Mode also restricts D3D12 down to FL 10.1
+    (`scummvm-uwp/docs/XBOX-TILE-LAUNCH-KILL.md`).
+  - **Debugger mask:** Running under the Visual Studio remote debugger lifts
+    the 1 GB App Mode cap, masking out-of-memory kills until launched from the
+    Xbox tile!
+  - **Identity rename trap:** Changing the package identity resets the Dev Home
+    `App type: Game` toggle back to `App` (`scummvm-uwp/docs/XBOX-TILE-LAUNCH-KILL.md`).
+- **Default 1 MiB thread stack overflow:** UWP's default 1 MiB main-thread stack
+  silently overflows on large stack frames (such as savestate deserialization in
+  Rust or deep emulator call chains). Always set
+  `<StackReserveSize>8388608</StackReserveSize>` (8 MiB) in the host `.vcxproj`
+  (`gopher64/uwp/gopher64-uwp.vcxproj:60`, commit `40d3f71`).
+- **Recommended archive ceiling:** `dosbox-pure-uwp/README.md:123` recommends a
+  **4 GB max** total ZIP size for Xbox storage limits.
 
-So the split is controlled by a manifest capability:
+---
 
-```xml
-<rescap:Capability Name="expandedResources" />
-```
+## 2. Dynamic Code Generation, W^X, and Dual-View Mapping
 
-Present in every port in the reference set except `xenia-canary-uwp` on its
-`origin/Blades-UWP` branch, which notably omits it. Upstream RetroArch once went
-the other way — `RetroArch\CHANGES.md:1539` records `- Xbox/UWP: Remove
-expandedResources`.
+> **Full deep dive:** [dynarec-jit.md](dynarec-jit.md)
 
-An unrelated but adjacent storage cap, `dosbox-pure-uwp\README.md:123`:
+Summary of retail Xbox measurements:
 
-> `- **Max 4GB** total ZIP size recommended for Xbox (storage limits)`
+- Requires `<rescap:Capability Name="codeGeneration" />`.
+- Plain `VirtualAlloc`/`VirtualProtect` with `PAGE_EXECUTE_READWRITE` fails in
+  AppContainer; `VirtualProtectFromApp` also rejects `PAGE_EXECUTE_READWRITE`.
+- **`RW -> RX` works** (`VirtualProtectFromApp(..., PAGE_EXECUTE_READ)` passed
+  `jit-smoke: PASS (ret=142)` on retail Xbox), **but `RX -> RW` re-protection
+  FAILS on retail Xbox** (`gopher64/docs/xbox-port/03-decisions.md:363`).
+- **Winning solution:** **Dual-View RW/RX section mapping** via
+  `CreateFileMappingFromApp(INVALID_HANDLE_VALUE, ..., PAGE_EXECUTE_READWRITE | SEC_COMMIT)`
+  + two `MapViewOfFileFromApp` views (`FILE_MAP_ALL_ACCESS` RW + `FILE_MAP_EXECUTE | FILE_MAP_READ` RX) + `FlushInstructionCache`. Zero `VirtualProtectFromApp`
+  calls, zero TLB shootdowns, dense 16-byte packing, live in-place jump
+  patching (`gopher64/src/ui/uwp/dynarec/arena.rs:133-185`, `dosbox-pure-uwp`
+  `a2fdf8d`). Verified on retail Xbox (`RX_TO_RW_STATE=3`, 256 MiB VR4300 +
+  32 MiB RSP arenas, 0 flushes).
 
-**Action item:** measure actual available memory in both modes on the Series X
-during the SDL3 spike, and replace the 5 GB claim with a measurement.
+---
 
-## Dynamic code generation and JIT
+## 3. Memory Mapping — Placeholders Still Unproven on Console
 
-This is the hardest constraint and the one most likely to decide whether a given
-emulator can be ported at all.
+`ppsspp/Common/MemArenaWin32.cpp:53-65` (commit `67b4b68005`) recorded that
+`CreateFileMappingFromApp` + `VirtualAlloc2FromApp(MEM_RESERVE_PLACEHOLDER)` +
+`MapViewOfFile3FromApp` compiled and linked, yet failed at runtime with
+`ERROR_INVALID_ADDRESS` (487), forcing PPSSPP to use software address masking
+(`MASKED_PSP_MEMORY`). Xenia's UWP branch still references `VirtualAlloc2FromApp`
+(`xenia-canary-uwp/src/xenia/base/memory_win.cc:263`).
 
-The definitive writeup in the reference set is
-`dosbox-pure-uwp\docs\DYNAREC_UWP.md`. The problem, at `:10-13`:
+This contradiction remains an explicit **Priority #1 experiment** for the
+[Xbox Probe Harness](probe-harness.md) on current 2026 Xbox Series OS builds.
+Until re-verified, do not design an emulator's memory map around placeholder
+view aliasing.
 
-> ```
-> VirtualAlloc returns NULL in AppContainer (UWP). malloc() fallback allocates
-> non-executable memory. Dynarec crashes on first jump to generated x86 code.
-> ```
+---
 
-The workaround, at `:17-21`:
+## 4. Tile-Launch Kill, `OutputDebugString` Trap, and Lifecycle
 
-> ``dosbox-uwp/local/dosbox-pure/src/cpu/dyn_cache.h``: replaced ``VirtualAlloc`` with
-> ``VirtualAllocFromApp`` (same signature, UWP-compatible). Added
-> ``cache_make_writable()``/``cache_make_executable()`` calls around code generation
-> sites (``gen_runcodeInit``, ``gen_dh_fpu_saveInit``) using ``VirtualProtectFromApp``.
-
-So dynamic code generation **is possible**, via the `...FromApp` API family, not
-the plain Win32 memory APIs. Xenia does the same at its base layer:
-`VirtualAllocFromApp` in `AllocFixed` (`xenia-canary-uwp\src\xenia\base\memory_win.cc:129`),
-`VirtualProtectFromApp` in `Protect` (`:175`), `VirtualAlloc2FromApp` for
-placeholder reservations (`:263`).
-
-Two API availability floors are recorded in xenia:
-
-- `xenia-canary-uwp\src\xenia\base\memory_win.cc:260` —
-  `// VirtualAlloc2FromApp and MapViewOfFile3FromApp were added in 10.0.17134.0.`
-- `xenia-canary-uwp\src\xenia\cpu\backend\x64\x64_code_cache_win.cc:246` —
-  `// On UWP, FlushInstructionCache available starting from 10.0.16299.0.`
-
-A manifest capability is also involved:
-
-```xml
-<Capability Name="codeGeneration" />
-```
-
-Declared by `dosbox-pure-uwp`, `XBSX2`, `Starfox64Recomp-uwp`, and xenia's UWP
-branch. XBSX2 is the outlier that still calls plain `VirtualProtect` with
-`PAGE_EXECUTE_READWRITE` (`XBSX2\common\Windows\WinHostSys.cpp:27,41`) and relies
-on the `codeGeneration` + `runFullTrust` capability pair instead of the
-`...FromApp` family.
-
-Residual risks, quoted from `dosbox-pure-uwp\docs\DYNAREC_UWP.md:42-48`:
-
-> - **Xbox certification**: JIT policies on Xbox Series may be stricter than
->   desktop UWP. Unknown if dynarec passes store verification.
-> - **VirtualProtectFromApp**: Works on Windows 11 desktop. Xbox behavior untested.
-> - **Exception handling**: If VirtualAllocFromApp or VirtualProtectFromApp fail,
->   dynarec logs the error and falls back to interpreter via existing
->   DISABLE_DYNAREC guard in config.h.
-
-The last point is the pattern to copy: always keep an interpreter fallback behind
-a compile-time guard, so a JIT failure degrades instead of crashing.
-
-### W^X is enforced — the stronger statement
-
-PPSSPP is more explicit than dosbox, and its conclusion is harsher. From
-`ppsspp\Common\MemoryUtil.cpp:301-305`:
-
-```c
-// Needed on platforms that disable W^X pages for security. Even without block linking, still should be much faster than IR JIT.
-// This might also come in useful for UWP (Universal Windows Platform) if I'm understanding things correctly.
-#if PPSSPP_PLATFORM(IOS) || PPSSPP_PLATFORM(UWP) || defined(__OpenBSD__)
-	return true;
-```
-
-That is `PlatformIsWXExclusive()` returning true for UWP, grouping it with iOS and
-OpenBSD. Consequences in the same file:
-
-- `AllocateExecutableMemory()` uses `PAGE_READWRITE`, **not**
-  `PAGE_EXECUTE_READWRITE`, and calls `VirtualAllocFromApp` (`:167`).
-- `AllocateMemoryPages()` does the same (`:234`).
-- `ProtectMemoryPages()` (`:328-333`) uses `VirtualProtectFromApp` and asserts:
-  `"Bad memory protect flags %d: W^X is in effect, can't both write and exec"`.
-
-So a page may be writable or executable, never both at once. A JIT must explicitly
-flip protection between emitting code and running it.
+In September 2026, silent tile-launch deaths in `scummvm-uwp` (~225 ms after
+start, while working indefinitely under the VS debugger) were suspected to be an
+undocumented "~250 ms activation watchdog". In October 2026, `scummvm-uwp`
+**solved and verified the actual root causes**
+(`scummvm-uwp/docs/XBOX-TILE-LAUNCH-KILL.md`, commit `58a476e`):
 
 ```mermaid
-sequenceDiagram
-    participant JIT as JIT / dynarec
-    participant Mem as Memory page
+flowchart TD
+    A["App launched from Xbox tile
+    (no debugger attached)"] --> B["OutputDebugString called
+    (from Mesa os_log_message or logger)"]
+    B --> C["Raises first-chance exception
+    0x40010006 / 0x4001000A"]
+    C --> D{"Current thread on a
+    custom malloc'd stack?
+    (e.g. libco amd64.c)"}
+    D -->|Yes: TEB StackBase/Limit mismatch| E["RtlDispatchException ->
+    EXCEPTION_STACK_INVALID
+    SILENT PROCESS KILL
+    (bypasses SetUnhandledExceptionFilter)"]
+    D -->|No: normal thread stack| F["Check CoreWindow::Activate()
+    + App vs Game RAM cap"]
 
-    JIT->>Mem: VirtualAllocFromApp(PAGE_READWRITE)
-    Note over Mem: writable, not executable
-    JIT->>Mem: emit generated x86/native code
-    JIT->>Mem: VirtualProtectFromApp(PAGE_EXECUTE)
-    Note over Mem: cache_make_executable() —<br/>now executable, no longer writable
-    JIT->>Mem: jump to generated code, run it
-    JIT->>Mem: VirtualProtectFromApp(PAGE_READWRITE)
-    Note over Mem: cache_make_writable() —<br/>flip back before the next emit
+    style E fill:#da3633,color:#fff
+    style F fill:#238636,color:#fff
 ```
 
-Calling plain `VirtualAlloc`/`VirtualProtect` with `PAGE_EXECUTE_READWRITE` — the
-desktop shortcut every one of these engines started with — returns `NULL` or fails
-outright in an AppContainer. There is no way to hold both flags at once on this
-platform; the flip is mandatory, not an optimization. This matches the
-`cache_make_writable()` / `cache_make_executable()` pair that dosbox added, and
-confirms that pattern is mandatory rather than defensive.
-
-**Relevance to the candidate ports.** This is the constraint that makes MAME the
-hardest of the three targets — its dynamic recompilers are central, not optional,
-and a codebase that assumes `PAGE_EXECUTE_READWRITE` needs its allocator reworked
-rather than patched. It also affects gopher64, which is a Rust N64 emulator and
-therefore has no `#ifdef` escape hatch to an interpreter unless one already exists
-upstream.
-
-## Memory mapping — placeholders do not work
-
-The most valuable negative result in the reference set, because someone already
-burned the time. `ppsspp\Common\MemArenaWin32.cpp:53-65`, from commit `67b4b68005`
-"Comment on a failed UWP view aliasing attempt, document why it can't work":
-
-```c
-	// We just grabbed some RAM before using RESERVE. This commits it.
-	//
-	// NOTE: This ignores offset, so views don't alias - each gets its own storage. UWP defines
-	// MASKED_PSP_MEMORY, which folds the uncached and kernel address bits away before they get
-	// here, so the only casualties are the three VRAM mirrors at 0x04200000/0x04400000/0x04600000,
-	// which practically nothing depends on.
-	//
-	// Don't try to fix this with placeholders: CreateFileMappingFromApp + VirtualAlloc2FromApp
-	// (MEM_RESERVE_PLACEHOLDER) + MapViewOfFile3FromApp compiles and is available on the targeted
-	// SDK, but the very first reservation fails at runtime with ERROR_INVALID_ADDRESS (487) - not
-	// a per-view problem, the app container just won't hand out placeholders. Tried and reverted.
-	void *ptr = VirtualAllocFromApp(viewbase, size, MEM_COMMIT, PAGE_READWRITE);
-```
-
-Read that carefully, because it **contradicts** xenia's approach. Xenia calls
-`VirtualAlloc2FromApp` for placeholder reservations at
-`xenia-canary-uwp\src\xenia\base\memory_win.cc:263`. PPSSPP tried exactly that and
-found it compiles, links, and fails at runtime with `ERROR_INVALID_ADDRESS` (487),
-concluding "the app container just won't hand out placeholders."
-
-Either xenia's UWP branch never exercised that path, or behaviour differs by OS
-build. **Do not plan a port around memory-view aliasing on UWP** without proving it
-first on the actual console.
-
-PPSSPP's fallback is address masking — `ppsspp\Core\MemMap.h:87-90`:
-
-```c
-// UWP has such limited memory management that we need to mask
-// even in 64-bit mode. Also, when using the sanitizer, we need to mask as well.
-```
-
-which defines `MASKED_PSP_MEMORY` with `MEMVIEW32_MASK = 0x3FFFFFFF` (`:105`), and
-every `GetPointer*` / `Read*Unchecked` AND-masks the address. `GrabMemSpace()`
-skips `CreateFileMapping` entirely (`hMemoryMapping = 0`) and `ReleaseView()`
-no-ops.
-
-This is a real architectural cost: emulators that rely on hardware memory mirroring
-must fall back to software masking on every access.
-
-## No dynamic library loading
-
-Libraries must be inside the package. `SDL3-uwp\docs\README-winrt.md:52`:
-
-> `* .DLL file loading.  Libraries *MUST* be packaged inside applications.  Loading anything outside of the app is not supported.`
-
-The only permitted mechanism is `LoadPackagedLibrary` —
-`SDL3-uwp\src\loadso\windows\SDL_sysloadso.c:41-45` notes "WinRT only publicly
-supports LoadPackagedLibrary() for loading .dll".
-
-PPSSPP simply refuses to compile its loaders:
-
-- `ppsspp\Common\GPU\D3D11\D3D11Loader.cpp:4-6` —
-  `#if PPSSPP_PLATFORM(UWP)` / `#error This file should not be compiled for UWP.`
-- `ppsspp\Common\GPU\Vulkan\VulkanLoader.cpp:362-363` — `#elif PPSSPP_PLATFORM(UWP)`
-  / `return nullptr;`, because `LoadLibrary("vulkan-1.dll")` is impossible.
-
-Consequence: any plugin architecture, any runtime-discovered core, any
-`dlopen`-style extension mechanism must be either statically linked or shipped in
-the package and loaded via `LoadPackagedLibrary`. This affects libretro-style
-designs directly — and explains why `scummvm-uwp` bundles its core DLL rather than
-discovering it.
-
-## Controller support is restricted to Xbox-compatible devices
-
-`SDL3-uwp\docs\README-winrt.md:56-58`:
-
-> ```
-> Windows limits game-controller support in UWP apps to, "Xbox compatible controllers" (many controllers that work in Win32 apps, do not work in UWP, due to restrictions in UWP itself.)
-> ```
-
-Expanded later in the same document:
-
-> "Windows only permits certain game controllers and joysticks to work within WinRT
-> / UWP apps. Even if a game controller or joystick works in a Win32 app, that
-> device is not guaranteed to work inside a WinRT / UWP app. According to
-> Microsoft, "Xbox compatible controllers" should work inside UWP apps, potentially
-> with more working in the future. This includes, but may not be limited to,
-> Microsoft-made Xbox controllers and USB adapters."
-
-DirectInput is unavailable — `SDL3-uwp` sets `HAVE_DINPUT_H 0`, and XBSX2 compiles
-DirectInput out entirely. Plan for Xbox controllers only; do not promise arcade
-sticks or exotic adapters.
-
-## Display — CoreWindow lies on Xbox
-
-`ppsspp\UWP\Common\DeviceResources.cpp:515-533`:
-
-```cpp
-// If we're running on Xbox, use the HDMI mode instead of the CoreWindow size.
-// In UWP, the CoreWindow is always 1920x1080, even when running at 4K.
-```
-
-So querying the window gives 1920x1080 regardless of the real output. The correct
-source is `HdmiDisplayInformation::GetCurrentDisplayMode()`, or
-`GetGamingDeviceModelInformation()` to map console model to maximum resolution —
-`SDL3-uwp` implements the latter (see [stack-inventory.md](stack-inventory.md) for
-the model-to-resolution table).
-
-PPSSPP also applies Xbox-specific DPI correction:
-`m_effectiveDpi = 96.0f / m_logicalSize.Height * 1080.0f` (`:477`), and skips the
-Microsoft Basic Render Driver adapter with `// Skip, very slow and not usefull for
-Xbox` (`:257`).
-
-## Graphics driver fragility
-
-Not a hard limit, but a pattern of defensive workarounds that says something about
-driver quality in Dev Mode.
-
-- `dolphin\Source\Core\VideoBackends\D3D12\VideoBackend.cpp:69` —
-  `g_backend_info.bSupportsLogicOp = false;` on UWP.
-- `dolphin\Source\Core\VideoCommon\ShaderCache.cpp:72` — thread count clamped to 2,
-  "On Xbox, reduce the number of precompiler threads to avoid overwhelming the
-  driver"; `:82` "On Xbox, always wait for shaders to compile before starting to
-  avoid driver issues"; `:893,921` pipeline disk-cache serialization disabled.
-- `dolphin\Source\Core\VideoCommon\XboxUberShaderWorkarounds.cpp` — an entire file
-  inside `#ifdef WINRT_XBOX`, forcing simplified blending, passthrough geometry,
-  limited texture variants, `MAX_COMPILER_THREADS=2`, `MAX_SHADER_VARIANTS=64`, and
-  noting "Default mode is the most restrictive for stability".
-- `mesa-uwp\src\microsoft\vulkan\dzn_cmd_buffer.c` —
-  `// Instance masks not supported on UWP driver at time of writing`.
-
-Note the tension with the startup watchdog: Dolphin waits for shader compilation
-before starting, while the watchdog punishes slow activation. Both constraints are
-real; reconciling them is a per-port design problem.
-
-## Other API gaps
-
-Collected from what the ports had to stub or remove:
-
-- **GDI is largely absent.** `mesa-uwp` had to reimplement ten GDI entry points —
-  see [stack-inventory.md](stack-inventory.md).
-- **No `MapVirtualKey()`**, so scancode/keycode conversion is unreliable
-  (`README-winrt.md`).
-- **No programmatic custom cursors** — "These don't appear to be supported by
-  WinRT."
-- **No `SDL_WarpMouseInWindow()` / `SDL_WarpMouseGlobal()`** — "This are not
-  currently supported by WinRT itself."
-- **No compilation with anything other than Visual C++** (`README-winrt.md`). This
-  is a direct constraint on the Rust plan; see [rust-uwp.md](rust-uwp.md).
-- Also stubbed across the ports: dbghelp, `CreateToolhelp32Snapshot`,
-  `SetWindowsHookEx`, DirectSound, console APIs, `SetErrorMode`,
-  `EnumDisplaySettings`, `GetConsoleWindow`, `GetFileVersionInfo`, `SetupAPI.h`.
-
-## Storage path semantics
-
-From `SDL3-uwp\include\SDL3\SDL_system.h`:
-
-- `SDL_WINRT_PATH_INSTALLED_LOCATION` — "The installed app's root directory. Files
-  here are likely to be read-only."
-- `SDL_WINRT_PATH_TEMP_FOLDER` — "Files written here may be deleted at any time."
-
-See [filesystem.md](filesystem.md) for the full picture.
-
-## Process lifecycle — the startup watchdog
-
-The least obvious failure mode, and the one most likely to waste days. From
-`scummvm-uwp\docs\DISCOVERIES.md:811-821`:
-
-> "Death occurs at consistent **~225ms** after `CoreApplication::Run start` …
-> Under debugger, runs indefinitely… **H-Struct-A: Activation watchdog timing
-> (STRONGEST)** Xbox UWP process lifecycle requires the app to reach "activated"
-> state within ~250ms."
-
-A second hypothesis at `:823-829` attributes some silent deaths to
-`OutputDebugString` from the core becoming an unhandled first-chance exception
-(`DBG_PRINT exception 0x40010006`) when no debugger is attached.
-
-Practical consequences:
-
-- The app must reach activated state and present a first frame fast. Do not block
-  the activation path on asset loading, shader compilation, or filesystem scans.
-- Behaviour differs with and without a debugger attached, so "works when
-  debugging" proves nothing.
-- Avoid unguarded debug output in release builds.
-
-A concrete instance of the same class of bug, from the Godot port —
-`Mega-Man-X8-16-bit-uwp-edition\docs\Licoes_do_Port_Godot3_para_UWP_Xbox.md:49`:
-
-> `O cache tentava aquecer 177 partículas e shaders antes da primeira tela. No UWP isso podia fechar o aplicativo.`
->
-> ("The cache tried to warm 177 particles and shaders before the first screen.
-> On UWP this could crash the app.")
-
-## Debugging is unreliable
-
-`dosbox-pure-uwp\README.md:373`:
-
-> "Xbox UWP development is painful — the Visual Studio Remote Debugger
-> disconnects constantly, and the Xbox Device Portal web UI is slow."
-
-The established workaround is an out-of-band log/REPL sidecar over TCP. The
-reference implementation is `extern\uwp-xray-depot`, compiled only under
-`#ifdef XB_INSPECTOR_ENABLED` (`dosbox-pure-uwp\README.md:367`). The maintainer's
-own `xb-homebrew-vault` implements the PC-side counterpart, discovering agents on
-TCP ports 9000-9009 via `XrayAgentService.cs`.
-
-**Plan on this.** Build the log sidecar into the SDL3 spike from the start rather
-than discovering later that nothing is observable.
-
-## Network loopback is blocked in AppContainer
-
-AppContainer processes cannot reach localhost by default. Every affected project
-ships an exemption helper:
-
-- `dosbox-pure-uwp\scripts\loopback-exempt.ps1` — adds a `CheckNetIsolation`
-  exemption for the package family.
-- `x-files-uwp\tools\liberate-loopback.ps1` / `.sh`, documented in
-  `x-files-uwp\docs\PORTAL-APPDATA.md`.
-- `xb-homebrew-vault` exposes this as a GUI feature (`LoopbackExemptViewModel`).
-
-This matters directly for the log sidecar above, if it listens on localhost.
-
-## Release-build subsystem trap
-
-Two independent ports hit the same class of problem where a `WINDOWS` subsystem
-release build crashes at startup.
-
-The Godot lane's workaround, from
-`Mega-Man-X8-16-bit-uwp-edition\docs\Guia_de_Build_e_Configuracao_do_Manifesto_UWP_v2.md:23-33`:
-run `EDITBIN /subsystem:CONSOLE` on the exported executable and add a native
-`FreeConsole()` helper.
-
-The C++ lane avoids it structurally — `Starfox64Recomp-uwp\CMakeLists.txt:296-306`
-skips `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` entirely when `UWP_BUILD` is on.
-
-## Certificate trust
-
-`Mega-Man-X8-16-bit-uwp-edition\docs\Licoes_do_Port_Godot3_para_UWP_Xbox.md:74`:
-
-> `O erro 0x800B0109 no PC indica que o certificado autoassinado não foi confiado… foi necessário importá-lo, com elevação, em LocalMachine\Root e LocalMachine\TrustedPeople.`
->
-> ("Error 0x800B0109 on PC means the self-signed certificate wasn't trusted…
-> it had to be imported, elevated, into LocalMachine\Root and
-> LocalMachine\TrustedPeople.")
-
-On the console side the equivalent step is installing the `.cer` through Device
-Portal → Certificates. See [deploy.md](deploy.md).
-
-## Packaging asset gate
-
-Tile and logo assets are a hard packaging requirement, not cosmetic. The full
-44/71/150/310 set plus splash and store logo is needed, at exact sizes.
-`scummvm-uwp\docs\DISCOVERIES.md:112` records the failure:
-`APPX1619 — asset sizes wrong for their roles`, and `:125` notes
-"Native splash bitmaps are size-locked by scale".
-
-`sm64ex-uwp` sidesteps this with a deliberately assetless MSIX — worth copying
-for the spikes, where artwork is noise.
-
-## Filesystem
-
-Covered separately and in depth in [filesystem.md](filesystem.md), because it has
-three distinct viable strategies rather than one constraint.
-
-## Open questions
-
-- Actual memory ceilings in app mode versus game mode on Series X. Measure.
-- Whether `VirtualProtectFromApp` behaves on Series X hardware as it does on
-  desktop Windows 11. The reference set explicitly marks this untested.
-- Whether the ~250 ms activation watchdog is a real documented platform limit or
-  an empirical artifact of one project's boot path.
+Three rules to survive tile launch unconditionally:
+
+1. **Gate every `OutputDebugString` call behind `IsDebuggerPresent()`**
+   (`scummvm-uwp` `58a476e`, `gopher64/uwp/host/host_log.cpp:36,88`). If a third-
+   party DLL (such as Mesa or a libretro core on a custom coroutine stack) calls
+   `OutputDebugString` unconditionally, install a VEH returning
+   `EXCEPTION_CONTINUE_EXECUTION` for `0x40010006`, `0x40010007`, and
+   `0x4001000A` (no logging/allocating/locking inside the VEH).
+   - **Important API-partition caveat:** `AddVectoredExceptionHandler` is **not**
+     in the strict UWP API partition (`gopher64/uwp/host/host_log.cpp:69`) —
+     for strict AppContainer / Store-CRT builds, use
+     `SetUnhandledExceptionFilter` with raw lock-free `WriteFile` and avoid
+     unguarded `OutputDebugString`.
+2. **Call `CoreWindow::GetForCurrentThread()->Activate()` immediately** at
+   startup and move heavy work (ZIP extraction, asset loading, shader
+   precompilation, DLL loading) to an async worker while the UI thread pumps
+   events and presents a blank/splash frame (`scummvm-uwp` `58a476e`). Do not
+   call `ProcessEvents` before `SDL_Init`.
+3. **Never tear down the swapchain on `SDL_EVENT_WILL_ENTER_BACKGROUND`:** UWP
+   does not deliver `RENDER_DEVICE_RESET` on resume, leaving a permanent black
+   screen (`gopher64/docs/xbox-port/06-platform-layer.md:142`).
+4. **Always test from the Xbox tile** (`debugger: absent`), never trust F5
+   debugger runs alone.
+
+---
+
+## 5. Audio: SDL3 WASAPI Deadlock & XAudio2 Dynamic Rate Control
+
+One of the highest-impact findings across **three** independent ports (`Ymir`,
+`gopher64`, `dosbox-pure-uwp`):
+
+- **SDL3-uwp WASAPI deadlocks permanently on Xbox:** Both `Ymir` (D20,
+  `Ymir/docs/uwp/HANDOFF.md:340-476`) and `gopher64` (D-08,
+  `gopher64/docs/xbox-port/03-decisions.md:169`) proved that
+  `SDL_OpenAudioDeviceStream()` blocks forever inside
+  `ActivateAudioInterfaceAsync()` → `WaitForCompletion()`
+  (`SDL_wasapi_winrt.cpp:306,317`, `SDL_WaitSemaphore` with no timeout). Pumping
+  the CoreWindow dispatcher 4,994 times over 10 seconds did **not** unblock it.
+- **Mandatory workaround: native synchronous XAudio2** (`XAudio2Create` →
+  `CreateMasteringVoice` using the 7-arg SDK 10.0.28000 signature with
+  `AudioCategory_GameEffects` → `CreateSourceVoice`,
+  `Ymir/apps/ymir-sdl3/src/app/audio/xaudio2_backend.cpp:66-107`).
+- **Xbox XAudio2 ring floor & crystal drift:**
+  - Buffer rings below ~48 ms crackle on Xbox (`4 × 12 ms = 48 ms` floor noted
+    in `docs/xbox-uwp-ecosystem.md:295`; `dosbox-pure-uwp` uses `8 × 8 ms = 64 ms`
+    targeting 32 ms; `Ymir` uses a 4096-frame / ~93 ms ring with `4 × 256`
+    submitted chunks targeting 35 ms).
+  - **QPC vs. audio DAC crystal drift** inevitably causes periodic pops or
+    underruns unless corrected with **closed-loop Dynamic Rate Control (DRC)**
+    via hardware `IXAudio2SourceVoice::SetFrequencyRatio()`:
+    - `Ymir` (D32): `±1.5%` max skew (`kMaxRateSkew = 0.015f`), smoothing `0.08`,
+      deadband `0.0002f` → `0` underruns/overruns on *Sega Rally* at 60 fps.
+    - `dosbox-pure-uwp` (`1.1.0.265`): `±0.5%` max skew toward 32 ms →
+      `audio_write_ms` max dropped `3.11 ms -> 0.02 ms`, `0` underruns at 70 Hz.
+    - `gopher64` (D-36/D-37/D-41): `SetFrequencyRatio` drift control + short-gap
+      concealment + pitch-preserving time stretching (2.5–14 ms correlated
+      period repeat with 4 ms crossfade) when emulation dips below real time.
+
+---
+
+## 6. Display, Graphics, and Swapchain Rules
+
+> **Full Vulkan / Mesa Dozen deep dive:** [vulkan-dozen.md](vulkan-dozen.md)
+
+- **CoreWindow lies about resolution:** `CoreWindow` always reports
+  `1920×1080` on Xbox even at 4K (`ppsspp/UWP/Common/DeviceResources.cpp:515-533`).
+  Query `HdmiDisplayInformation::GetCurrentDisplayMode()` (after
+  `CoreWindow::Activate()`) or `GetGamingDeviceModelInformation()`.
+- **CoreWindow swapchain constraints (`Ymir` D18, `mesa-uwp` `533a26e1dd8`):**
+  - Use `DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL` and **`DXGI_SCALING_STRETCH`**.
+  - **Do not** use `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING`,
+    `VK_PRESENT_MODE_IMMEDIATE_KHR`, frame-latency waitable objects, or
+    `SetMaximumFrameLatency` on Xbox CoreWindow swapchains.
+  - **Never attach two swapchains to the same CoreWindow simultaneously**
+    (deadlocks with `WrongThreadException`, `scummvm-uwp`).
+- **D3D12 driver ceilings on retail Xbox (`SraKmd_arden`):**
+  - `D3D_FEATURE_LEVEL_11_0` (`0xb000`), **Shader Model 6.4 (`0x64`)**,
+    `wave=64-64`, `Native16BitShaderOpsSupported=0`,
+    **`EnhancedBarriersSupported=0`** (force legacy `ResourceBarrier`, as in
+    `Ymir` D17 and `XBSX2`), `RelaxedFormatCastingSupported=0`,
+    `ExtendedCommandInfoSupported=0`, `ViewInstancingTier=0`,
+    `CastingFullyTypedFormatSupported=1`, `TypedUAVLoadAdditionalFormats=1`.
+  - CPU writes to `WRITE_BACK` D3D12 heaps are **invisible to the GPU** on
+    Xbox Series — use `WRITE_COMBINE` for uploads and `_mm_clflush` +
+    `_mm_mfence` on non-coherent `WRITE_BACK` readback heaps
+    (`mesa-uwp` `533a26e1dd8`).
+  - Pre-compile and sign DXIL shaders at build time with Windows SDK `dxc` (has
+    `dxil.dll`) when possible (`Ymir` D5/D6) to avoid shipping `dxcompiler.dll`.
+  - Cap parallel shader precompilation threads at 2 (`dolphin/Source/Core/VideoCommon/ShaderCache.cpp:72`);
+    Xbox PSO compiles take 0.4–0.7 s each.
+
+---
+
+## 7. Input: Gamepads, Keyboards, and the Physical USB Mouse Allowlist
+
+- **Gamepad enumeration trap:** In `SDL3-uwp`, XInput and HIDAPI are disabled;
+  you **must** call `SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "1")` *before*
+  `SDL_Init()`, or `joysticks=0 gamepads=0` (`Ymir/docs/uwp/TESTING.md:166-176`,
+  `gopher64/docs/xbox-port/06-platform-layer.md:23`). When using WinRT
+  `Windows.Gaming.Input` directly, always enumerate `Gamepad::Gamepads` at
+  startup because `GamepadAdded` does not fire for already-connected controllers.
+- **Xbox-compatible controllers only:** DirectInput is unavailable
+  (`HAVE_DINPUT_H 0`). Set `SDL_HINT_WINRT_HANDLE_BACK_BUTTON=1` (or handle
+  `SystemNavigationManager::BackRequested`) so the B button does not minimize
+  the app.
+- **ImGui gamepad navigation deadlock (`Ymir` D22/D23/D33):** Never gate
+  `ImGuiConfigFlags_NavEnableGamepad` on `io.NavActive` (circular deadlock with
+  no keyboard), and set `io.ConfigNavCursorVisibleAlways = true` to avoid
+  dropped first-`A` presses.
+- **Keyboard:** Always use CoreWindow `AcceleratorKeyActivated` (not `KeyDown`/
+  `KeyUp`) to receive all keys (`RetroArch/uwp/uwp_main.cpp:577-582`).
+- **Physical USB mouse is blocked by an Xbox identity allowlist:**
+  - Normal sideloaded UWP identities receive **zero hardware mouse input** —
+    `CoreWindow::Pointer*` and `MouseDevice::MouseMoved` remain dead, and
+    `GameInput` mouse returns `0x80004001 E_NOTIMPL`
+    (`dosbox-pure-uwp/docs/mouse-xsupport/04-xbox-identity-and-mouse.md:1-352`).
+    (Xbox's controller "mouse mode" is virtual cursor emulation, not USB mouse.)
+  - **Known Dev Mode workaround (Microsoft Edge identity spoof, Tiramisu-validated
+    on Series S):** Repackaging with `Identity Name="Microsoft.MicrosoftEdge"`
+    and `Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"`
+    (PFN suffix `8wekyb3d8bbwe`), signed with a self-signed cert whose subject
+    round-trips in **exact RDN order** (OpenSSL drops `S=` and MSIX reverses
+    RDNs — pass `/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Corporation`
+    and verify unpacked manifest, else `0x8007000B`). Tradeoffs: breaks
+    in-place updates, isolates `LocalState`, collides with existing Edge PFN
+    (`0x80073CF3`). Suffixed names like `Microsoft.MicrosoftEdge.ScummVM` appear
+    to be rejected by the allowlist (`scummvm-uwp/docs/DISCOVERIES.md:1023-1066`).
+    Dev Mode only.
+
+---
+
+## 8. Physical Optical CD-ROM Access
+
+Proven on retail Xbox Series X in `Ymir` (`uwp-v0.4.4.1440`, *Sonic R* physical
+CD at **99.98% cache hit rate, 823.9 KB/s / 4.78×, 0 SCSI errors, 60 fps**,
+~10 retail Saturn discs confirmed booting, `Ymir/docs/uwp/HANDOFF.md:14-15`,
+`libs/ymir-core/src/ymir/media/host_cd_uwp.cpp:39-50,94,328,609`):
+
+- Declare `<DeviceCapability Name="optical" />` and the CD-ROM device interface
+  GUID `53f56308-b6bf-11d0-94f2-00a0c91efb8b` in `Package.appxmanifest`.
+- Open the drive via `Windows.Devices.Custom::CustomDevice` and issue raw
+  `IOCTL_SCSI_PASS_THROUGH` (`IOControlCode(0x04, 0x401, ...)`).
+- **Hard Xbox drive limits:**
+  - **64 KB SCSI transfer cap:** Batch raw 2352-byte sectors to **24 sectors**
+    (`56,448 B < 64 KB`).
+  - `READ(10)` is rejected by the Xbox optical drive (`5/20/00`); use `READ CD`.
+  - P-W 2448-byte subchannel reads stall — synthesize Q-subchannel from TOC.
+  - Ignore the slot-loading "tray open" bit (`host_cd_uwp.cpp:609`).
+  - Retry transient spin-up errors and hop WinRT calls off the ASTA UI thread
+    (never call `.get()` on WinRT async from the STA/UI thread).
+
+---
+
+## 9. CRT, Timers, Dynamic Loading, and Other API Gaps
+
+- **No external DLL loading:** All DLLs must be packaged inside the MSIX and
+  loaded via `LoadPackagedLibrary` (never plain `LoadLibrary`). For MT DLLs that
+  must load sibling DLLs, see `libuwp`'s `uwp_LoadLibrary`.
+- **MSVC `_IOLBF` and `freopen()` traps (`Ymir` D21, `gopher64` `06-platform-layer.md:129`):**
+  - On MSVC, `setvbuf(..., _IOLBF, ...)` behaves identically to `_IOFBF` (full
+    buffering), swallowing crash logs! Always use **`_IONBF`**.
+  - MSVC `freopen()` closes the stream on failure, triggering `_dup2` CRT
+    asserts. Redirect stdout/stderr via `CreateFile2FromAppW` →
+    `_open_osfhandle` → `_dup2`.
+- **No `timeBeginPeriod` (`winmm.dll`):** Use QPC +
+  `CreateWaitableTimerExW(..., CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, ...)` +
+  short spin tail (`gopher64/src/ui/uwp/time.rs`).
+- **Forbidden/absent APIs:** `SDL_SetCursor` throws `0x80070714` (`gopher64`
+  D-04); no GDI, no `MapVirtualKey`, no `SDL_WarpMouse*`, no `DirectSound`, no
+  `DirectInput`, no `SetWindowsHookEx`, no `CreateToolhelp32Snapshot`, no
+  `GetConsoleWindow`, no `SetupAPI.h`, no `AddVectoredExceptionHandler` in
+  strict UWP API partition, no `D3DKMT` PCIe adapter IDs.
+- **No NTFS junctions in AppX registration:** `Add-AppxPackage` / build staging
+  refuses junctions (`gopher64/scripts/uwp/common.ps1:57-63`).
+
+---
+
+## 10. Observability, Networking, and Packaging Traps
+
+- **HTTP/JSON REST Probe is the preferred debugging loop:** Visual Studio Remote
+  Debugger disconnects frequently and masks tile-launch/RAM bugs. Recent ports
+  (`Ymir`, `gopher64` on port `8765`; `dosbox-pure-uwp 1.1.0` on `9090–9099`)
+  embed a lightweight **Winsock2 HTTP/1.1 JSON probe server** (`/api/health`,
+  `/api/perf`, `/api/logs`, `/api/mode`, remote control) — simpler and lower
+  maintenance than `uwp-xray-depot` (TCP + Lua 5.4 REPL on `9000–9009`), though
+  `uwp-xray-depot`'s Lua 5.4 REPL remains ideal for dynamic exploration
+  ([probe-harness.md](probe-harness.md)).
+- **WFP firewall refresh trap (`Ymir` D29):** Adding `privateNetworkClientServer`
+  / `internetClientServer` to an existing package identity may not refresh
+  Xbox's AppContainer firewall rules unless the **MSIX version number bumps**.
+  Auto-increment `build_number.txt` on every build.
+- **Loopback blocked in AppContainer:** Localhost connections require
+  `CheckNetIsolation` exemption (`loopback-exempt.ps1` or `xb-homebrew-vault`).
+- **Packaging asset gate (`APPX1619`):** Exact tile/logo/splash dimensions are
+  mandatory (e.g., 200% splash assets); `sm64ex-uwp`'s assetless manifest trick
+  works only for quick internal spikes.
+- **Certificate trust:** PC sideloading requires importing the self-signed
+  `.cer` elevated into `LocalMachine\Root` and `LocalMachine\TrustedPeople`
+  (else `0x800B0109`). On Xbox, install via Device Portal → Certificates (or
+  `xb-homebrew-vault`).
+
+---
+
+## Open Questions (Queued for the Probe Harness)
+
+1. Do `VirtualAlloc2FromApp(MEM_RESERVE_PLACEHOLDER)` and
+   `MapViewOfFile3FromApp` still fail with `ERROR_INVALID_ADDRESS` (487) on
+   2026 Xbox Series OS builds?
+2. Does `GameInput.dll` (`GameInputKindMouse`) work under an Edge-spoofed
+   identity, or is it `E_NOTIMPL` across all Dev Mode identities?
+3. What is the maximum Dual-View executable section size on Series X vs. Series
+   S (`256 MiB`, `512 MiB`, `1 GiB`)?
+4. What exact D3D12 `CheckFeatureSupport` (`OPTIONS`..`OPTIONS21`) and WinRT
+   `RoGetActivationFactory` classes are available on Series X vs. Series S in
+   App Mode vs. Game Mode?

@@ -1,8 +1,14 @@
-# Local scratch
+.baseline/
+out/
 certs/
 *.pfx
 *.cer
-build/
-AppPackages/
+*.appx
+*.msix
+*.appxsym
 .env
-.baseline/
+*.user
+*.suo
+*.log
+__pycache__/
+*.pyc

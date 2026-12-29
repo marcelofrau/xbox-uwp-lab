@@ -1,132 +1,80 @@
-# Spike 2 — Rust hello world on Xbox
+# Spike 2 — Rust on Xbox (PASSED / Shipped in `gopher64`)
 
-The high-risk experiment. Runs only after [the SDL3 spike](sdl3.md) passes, so that
-any failure is attributable to Rust rather than to the environment.
+**Status: PASSED and shipped on retail Xbox Series X|S.**
 
-Background and architecture rationale in [rust-uwp.md](../rust-uwp.md). This document
-is the execution plan.
+Originally framed in September 2026 as the highest-risk experiment in the lab —
+uncertain whether Tier-3 `x86_64-uwp-windows-msvc` could even compile `std`.
+Both an early standalone PoC (`hello-uwp-rust`) and a full production N64
+emulator ([`gopher64`](../targets/gopher64.md), `uwp-v1.2.6.925`) resolved
+every phase of this spike.
 
-## Phase A — does Tier 3 `std` still build?
+Full production recipe and crate compatibility matrix live in
+[rust-uwp.md](../rust-uwp.md).
 
-The cheapest possible test of the single most likely blocker. Nothing about Xbox is
-involved; this is a laptop-only experiment.
+---
 
-```bash
-rustup toolchain install nightly-x86_64-pc-windows-msvc
-rustup component add rust-src --toolchain nightly-x86_64-pc-windows-msvc
+## Phase A — Does Tier-3 `std` Still Build?
 
-cargo new --lib rust-uwp-probe && cd rust-uwp-probe
-cargo +nightly build -Z build-std=std,panic_abort \
-  --target x86_64-uwp-windows-msvc --release
-```
+**Result: YES — and you don't even need a nightly channel.**
 
-Requires MSVC to be installed, since `-msvc` targets need `link.exe`.
+- `gopher64` compiles Tier-3 `x86_64-uwp-windows-msvc` on **pinned stable
+  Rust** (`rustc 1.100.1`, edition `2024`; also verified on `1.99.1` in `39.25 s`
+  and `nightly-2026-09-08` in `50.51 s`) using `RUSTC_BOOTSTRAP=1` + `rust-src`
+  + `-Z build-std=std,panic_abort` (`gopher64/docs/xbox-port/05-rust-uwp-toolchain.md:16-23`,
+  `scripts/uwp/build.ps1:37-97`).
+- No `#![no_std]` fallback was needed.
+- **Early PoC contrast (`F:\workspace\hello-uwp-rust`):** Avoided
+  `x86_64-uwp-windows-msvc` due to `rust-lang/rust#138257` (`NtOpenFile` in
+  `std::fs::remove_dir_all`), compiling a desktop `x86_64-pc-windows-msvc`
+  `cdylib` hosted by a C# XAML `SwapChainPanel` shell (unverified on console).
+  `gopher64` proved the cleaner, Store-CRT-compliant Tier-3 `staticlib` path
+  works on real hardware.
 
-Three possible outcomes, each with a different next step:
+---
 
-| Outcome | Next step |
-| --- | --- |
-| `std` builds | Proceed to Phase B. Best case. |
-| `std` fails to compile | Fall back to `#![no_std]` + `core`, exposing a pure C ABI. Phase B is otherwise unchanged. |
-| Builds but link errors on CRT | Expected and fixable — add the CRT swap via `-C link-arg=`. See Phase B. |
+## Phase B — Rust `staticlib` Behind a Native C++ UWP Shell
 
-Record the exact outcome and any error text here. Negative results are the point of
-a spike.
+**Result: PASSED — exact architecture predicted by this lab works in production.**
 
-## Phase B — Rust static library behind a C++/WinRT shell
+- Rust emits `crate-type = ["staticlib"]` for `x86_64-uwp-windows-msvc` with
+  `clang-cl` / `llvm-lib`, `-C target-cpu=x86-64-v3 -Z tune-cpu=znver2`, and
+  `panic = "abort"` (fat LTO on Rust; no `-flto=thin` on C/C++ objects).
+- A C++17 UWP `.vcxproj` host (`AppContainerApplication=true`, `v145`,
+  `StackReserveSize=8388608`, `/ZW` isolated to `uwp/host/main.cpp`) links
+  `gopher64.lib` + `WindowsApp.lib` + Store CRT and runs `dumpbin /imports`
+  (`audit-imports.ps1`) to reject any forbidden desktop DLLs.
+- Key build fixes discovered:
+  - Strip trailing `\store` from `LIB` during the Cargo invocation (`common.ps1:48-55`).
+  - Pin `RUSTC` to the `rustup` sysroot binary and select the newest `clang-cl`.
+  - Copy the newest timestamped `gopher64.lib` atomically so MSBuild never links
+    a stale hashed archive from `target/.../deps/`.
 
-The architecture from [rust-uwp.md](../rust-uwp.md), reduced to the smallest thing that
-proves it:
+---
 
-```
-spikes/rust-hello/
-  shell/                        C++/WinRT UWP app, compiled /ZW
-    App.cpp                     implements<App, IFrameworkViewSource, IFrameworkView>
-    Package.appxmanifest         EntryPoint="RustHello.App"
-    shell.vcxproj
-  core/                         Rust
-    Cargo.toml                  crate-type = ["staticlib"]
-    src/lib.rs                  extern "C" fns
-  scripts/
-```
+## Phase C — Retail Xbox `std` & Crate Capability Table
 
-Rust side, deliberately minimal:
+Verified live on retail Xbox Series X|S (`gopher64 1.2.6.925`):
 
-```rust
-#[no_mangle]
-pub extern "C" fn rust_core_init() -> i32 { 0 }
+| Subsystem | Outcome | Details |
+| --- | --- | --- |
+| `std::fs` (LocalFolder & external paths) | **PASS** | Works under `runFullTrust` + `broadFileSystemAccess` (+ `icacls` grant on external NTFS USB) |
+| `std::thread` & `std::sync` | **PASS** | Multi-threaded emulation, audio, and probe server verified |
+| `std::time::Instant` | **PASS** | Works; replace `spin_sleep` (`winmm`) with `CreateWaitableTimerExW(HIGH_RESOLUTION)` + spin tail |
+| `tokio` (`rt-multi-thread`, `fs`, `macros`) | **PASS** | Drop the `process` feature |
+| `reqwest` + `rustls` | **PASS** | Drop `system-proxy`; use `ring` + `webpki-roots` (not `aws-lc-rs`) |
+| `std::net` / UDP / TCP / WebRTC (`matchbox_socket` + `ggrs` + Nostr TLS) | **PASS** | Live Xbox↔PC netplay verified over Wi-Fi and 5G with 0 desyncs |
+| `std::process` | **Not used** | Excluded (AppContainer process-launch limits) |
 
-#[no_mangle]
-pub extern "C" fn rust_core_tick(frame: u64) -> u32 {
-    // return a colour that changes over time, so the screen proves Rust ran
-    0xFF000000 | ((frame as u32 * 3) & 0x00FFFFFF)
-}
+---
 
-#[no_mangle]
-pub extern "C" fn rust_core_shutdown() {}
-```
+## Success Criteria — Final Checklist
 
-The C++ shell links `core.lib`, calls `rust_core_tick` each frame, and clears the
-screen to the returned colour. If the colour animates on the television, Rust code
-is executing inside an AppContainer on an Xbox — which is the whole question.
-
-### Link arguments likely needed
-
-Rust's default MSVC link line does not match UWP's. Expect to add, in
-`.cargo/config.toml` or via `RUSTFLAGS`:
-
-```toml
-[target.x86_64-uwp-windows-msvc]
-rustflags = [
-  "-C", "link-arg=/nodefaultlib:msvcrt",
-  "-C", "link-arg=/APPCONTAINER",
-]
-```
-
-For a `staticlib` the final link is owned by the C++ project, which is a real
-advantage — the MSBuild project already gets the CRT swap right, so most of this
-class of problem is avoided. Prefer `staticlib` over `cdylib` for exactly this
-reason.
-
-If a custom target JSON becomes necessary, dump the built-in spec as a starting
-point:
-
-```bash
-rustc +nightly -Z unstable-options --print target-spec-json \
-  --target x86_64-uwp-windows-msvc
-```
-
-## Phase C — prove `std` behaviour, if `std` built
-
-Only if Phase A succeeded with `std`. Establish which parts are actually usable
-inside an AppContainer, since the desktop `std` assumes APIs UWP forbids:
-
-- `std::fs` against `LocalFolder` — expected to work.
-- `std::fs` against an arbitrary path such as `E:\` — expected to depend on
-  `broadFileSystemAccess`; see [filesystem.md](../filesystem.md).
-- `std::thread` — expected to work.
-- `std::time::Instant` — verify, since several ports had to shim `clock_gettime`.
-- `std::process` — expected to fail, and that is fine.
-- `std::net` on localhost — expected to fail without the loopback exemption.
-
-Record the results. This table becomes the reference for judging any Rust port.
-
-## Success criteria
-
-- [ ] Phase A outcome recorded, whichever way it went.
-- [ ] Rust compiles to a `staticlib` for `x86_64-uwp-windows-msvc`.
-- [ ] The C++/WinRT shell links it without CRT conflicts.
-- [ ] The package installs and launches on the Series X.
-- [ ] The screen colour animates, driven by `rust_core_tick`.
-- [ ] `std` capability table filled in, or the `no_std` fallback documented as
-      necessary.
-
-## What this unblocks
-
-A positive result makes gopher64 a genuine candidate rather than an aspiration — it
-already builds as a `cdylib`, so the shape matches. See
-[targets/gopher64.md](../targets/gopher64.md).
-
-A negative result is still valuable: it tells us Rust ports need `no_std` cores,
-which rules out most existing Rust emulators without significant upstream surgery,
-and that is worth knowing before committing months to one.
+- [x] Phase A outcome recorded (`-Z build-std=std,panic_abort` passes on pinned
+      `1.100.1` via `RUSTC_BOOTSTRAP=1`).
+- [x] Rust compiles to `staticlib` for `x86_64-uwp-windows-msvc`.
+- [x] C++ UWP shell links it cleanly against the Store CRT and passes
+      `dumpbin /imports`.
+- [x] Signed MSIX installs and runs on retail Xbox Series X|S.
+- [x] Full `std` and crate capability matrix verified on real hardware (far
+      beyond a hello-world color clear — full N64 emulation + Vulkan Dozen +
+      Dual-View JIT + WebRTC netplay at 60 VI/s).

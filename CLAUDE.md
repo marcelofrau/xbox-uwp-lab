@@ -1,132 +1,97 @@
 # CLAUDE.md
 
-Guidance for Claude Code (or any agent) picking up this repository. Read this
-before touching anything — several constraints below are not obvious from the
-code/docs alone and getting them wrong has real consequences (licensing,
-overwriting a maintainer's working projects, corporate IT flags).
+Guidance for AI agents picking up `xbox-uwp-lab`. Read this before touching
+anything.
 
 ## What this repository is
 
-`xbox-uwp-lab` — **documentation-only** research hub for porting software to
-Xbox Series X|S in Developer Mode (UWP). No ports live here; see
-[README.md](README.md) for the three guiding questions and [docs/goals.md](docs/goals.md)
-for objectives/non-goals/definition of done. Everything is in English, GPL-3.0,
-public, at `github-personal:marcelofrau/xbox-uwp-lab`.
+`xbox-uwp-lab` is the **living systems-engineering handbook, R&D hub, and
+hardware probe lab** for porting software to Xbox Series X|S in Developer Mode
+(UWP). Everything is in English, GPL-3.0, public, at
+`marcelofrau/xbox-uwp-lab`.
+
+- `docs/` holds the sourced handbook, platform limits, and dossiers.
+- `harness/` holds the lightweight **Xbox Dev Mode Probe Harness**
+  (`xbox-probe` UWP app + `xbox_probe_mcp.py` CLI/MCP bridge + build/package/deploy
+  scripts) for empirically probing memory limits (>5 GB), loopback/IPC
+  networking, PE/WinRT APIs, and D3D12 caps directly on retail consoles.
+- No emulator ports live here — those stay in their own repositories.
 
 ## Hard constraints — do not violate
 
-- **Never modify `x-files-uwp` or `xb-homebrew-vault`.** Both are sibling repos
-  under `D:\workspace\_non_work_\` (paths differ per machine — check what's
-  actually there), maintained separately, in stabilization. This repo only reads
-  them as reference material (filesystem patterns, manifest shape, CI). The same
-  applies to every other reference project cited in the docs (`dosbox-pure-uwp`,
-  `sm64ex-uwp`, `XBSX2`, `Starfox64Recomp-uwp`, `RetroArch`, `scummvm-uwp`,
-  `xenia-canary-uwp`, `mesa-uwp`, `uwp-dep`, `SDL3-uwp`, etc.) — read-only, never
-  commit into them.
-- **Everything here is open source, GPL-3.0 by default**, deviating only when an
-  upstream license forbids it (then pick another OSI-approved license, note why).
-  This is not a style preference — it is the licensing basis for compiling UWP
-  locally at all. See [docs/environment.md — Licensing](docs/environment.md#licensing)
-  before assuming otherwise. Never propose closing the source.
-- **No ports yet.** Ymir/MAME/gopher64 dossiers under `docs/targets/` are research
-  only. Don't start implementing a port until both spikes below have passed on
-  real hardware — the point of the ordering is that a Rust failure must be
-  attributable to Rust, not to an unproven toolchain.
-- **Docs only, in English.** No source trees belong in this repo. If a spike
-  produces actual buildable code, it likely wants its own repo (mirroring how
-  `x-files-uwp` etc. are separate) — ask before adding source here.
-- **Git identity**: `Marcelo Frau <marcelofrau@gmail.com>`. **Remote must use the
-  `github-personal` SSH host alias, not `github.com`** — the default
-  `github.com` host in `~/.ssh/config` is bound to the corporate GPG/SSH key.
-  Remote is `git@github-personal:marcelofrau/xbox-uwp-lab.git`. If cloning fresh
-  on a new machine, either add that repo-specific remote or reuse the same
-  `github-personal` host block already used by the sibling repos.
-- **This machine (if still the corporate workstation) is under SAM/SCCM/Intune
-  monitoring.** Past Visual Studio Community installs triggered IT emails. Read
-  [docs/environment.md — Software asset management](docs/environment.md) fully
-  before installing or removing anything Visual-Studio-related. Do not
-  proactively notify IT — that recommendation was made and explicitly withdrawn
-  once; see the commit history for why.
+- **Read-only on all sibling repositories.** Never modify or commit into
+  `Ymir`, `gopher64`, `mesa-uwp`, `dosbox-pure-uwp`, `scummvm-uwp`, `mame-uwp`,
+  `x-files-uwp`, `xb-homebrew-vault`, `UWP-ImGui-Frontend`, `uwp-xray-depot`,
+  `SDL3-uwp`, `uwp-dep`, etc. (cloned across `H:\Workspace` and `F:\workspace`
+  on `YODA`). This repo only reads them as primary evidence.
+- **Open source, GPL-3.0 by default** (deviating only when an upstream license
+  forbids it, still OSI-approved). Preserves compatibility with the Build Tools
+  licensing analysis in [docs/environment.md](docs/environment.md).
+- **Sanctioned Xbox Dev Mode scope only.** Probing and research focus strictly
+  on legitimate UWP APIs, capabilities, driver caps, memory budgets, W^X/JIT
+  rules, and performance telemetry — never sandbox escapes or access-control
+  bypasses.
+- **No fabricated claims.** Every non-obvious platform claim must cite a real
+  `repo/path/file:line`, commit SHA, or retail console measurement — or be
+  explicitly marked as unverified / open.
+- **Git identity:** `Marcelo Frau <marcelofrau@gmail.com>`. On corporate
+  workstations where `github.com` is bound to a work key, use the
+  `github-personal` SSH host alias; on personal workstation `YODA`, `origin` is
+  `git@github.com:marcelofrau/xbox-uwp-lab.git`.
 
-## Current status (2026-09-09)
+## Current status (2026-12-29)
 
-**Environment objective: done on the toolchain side.** Provisioned 2026-09-08 on
-the corporate workstation (`W11-4NSYSB4`) by adding components to an *existing*
-Build Tools 2026 instance — no new product registered, no `Visual Studio
-Community` entry created. MSVC v145 (`14.51.36231`), Windows SDK `10.0.26100.0`,
-`ComponentGroup.UWP.VC.BuildTools`, and the UWP MSBuild targets are installed and
-verified — including an actual `/APPCONTAINER` compile+link smoke test (not just
-file existence). Full detail, the exact commands, and the verification table:
-[docs/environment.md](docs/environment.md) and [docs/install-guide.md](docs/install-guide.md).
-
-**Licensing: resolved.** Build Tools is a supplement to a Visual Studio license;
-Community supplies that under the Section 2(c)(i) OSI open-source carve-out,
-which explicitly survives the enterprise (>250 PC / >$1M revenue) restriction.
-Verbatim EULA quotes in [docs/environment.md](docs/environment.md#licensing).
-This conclusion depends on the GPL-3.0/OSI constraint above staying true.
-
-**Not yet done:** nothing has been built, packaged, or deployed to the actual
-console yet. That's the immediate next step — see below.
-
-If picking this up on a **different machine** (the maintainer said a machine
-change is coming): the toolchain provisioning in `docs/environment.md` /
-`docs/install-guide.md` describes what was done on the corporate box specifically.
-On a personal machine, check `docs/environment.md`'s "Environment split" table —
-a personal desktop with a working SDK setup already existed and has the cleanest
-licensing position (Individual License, no OSI condition needed at all).
-
-## Next steps, in order
-
-1. **Spike 1 — SDL3 hello world** ([docs/spikes/sdl3.md](docs/spikes/sdl3.md)).
-   Build the existing `SDL3-uwp\VisualC-WinRT\SDL-UWP.sln` sample **unmodified**,
-   package it, deploy over Device Portal (port 11443), confirm it runs on the
-   Series X. This is the environment acceptance test — do this before anything
-   else. Note: that solution likely targets `PlatformToolset=v143` /
-   `WindowsTargetPlatformVersion=10.0.19041.0`; only v145 + SDK 26100 are
-   installed, so retarget rather than installing v143 (see the note at the top of
-   `spikes/sdl3.md`).
-2. **Spike 2 — Rust hello world** ([docs/spikes/rust.md](docs/spikes/rust.md)),
-   only after Spike 1 passes. Architecture: C++/WinRT shell owns activation
-   (`IFrameworkView`), Rust core linked in as a `staticlib` via C ABI — Rust
-   cannot itself be the UWP entry point. First unknown to resolve: does
-   `cargo build -Z build-std=std,panic_abort --target x86_64-uwp-windows-msvc`
-   even produce a `std` (Tier 3, unmaintained). See the decision tree in
-   [docs/rust-uwp.md](docs/rust-uwp.md).
-3. Only after both spikes pass: pick a target from `docs/targets/` (Ymir is
-   flagged most tractable) and turn its dossier into an actual port plan —
-   probably as a new, separate repository.
+- **Phase 1 — COMPLETE.** Environment provisioning (VS 2026 `v145` + Windows
+  SDK `26100` + `windows-2025` CI), Spike 1 (SDL3), and Spike 2 (Rust) all
+  passed and were superseded by full shipping ports on retail Xbox Series X|S:
+  - **[`Ymir`](docs/targets/ymir.md)** (`uwp-v0.4.4.1440`): C++20, `SDL3-uwp
+    3.4.16`, native D3D12 + HLSL CRT, XAudio2 DRC, physical optical CD-ROM,
+    Saturn BIOS Shell UI, HTTP probe `:8765`.
+  - **[`gopher64`](docs/targets/gopher64.md)** (`uwp-v1.2.6.925`): Rust
+    `1.100.1` Tier-3 `x86_64-uwp-windows-msvc` `staticlib` (`-Z build-std`),
+    `parallel-rdp` over **Mesa Dozen (`marcelofrau/mesa-uwp`)**, ~12.1k-LoC
+    **Dual-View RW/RX VR4300 + RSP dynarec** (~60 VI/s), XAudio2 DRC, WebRTC/GGRS
+    netplay, HTTP probe `:8765`.
+  - **`dosbox-pure-uwp`** (`v1.1.0.265`) & **`scummvm-uwp`** (`v2026.4.1.162`):
+    shipped with solved tile-launch kill (`58a476e`), XAudio2 DRC, dynarec, and
+    HTTP `ProbeServer`.
+- **Phase 2 — ACTIVE:**
+  1. **Agent-Driven Xbox Probe Harness** ([docs/probe-harness.md](docs/probe-harness.md)):
+     Winsock2 HTTP/JSON probe (`:8765`) + Lua 5.4 dynamic script runner +
+     `xbox-probe-mcp` bridge to empirically test remaining open platform
+     questions (`VirtualAlloc2FromApp` placeholders, `GameInput` mouse, full
+     D3D12 `OPTIONS` sweep, max Dual-View section size, WinRT class catalog).
+  2. **[`mame-uwp`](docs/targets/mame.md)**: M0 `0.237` `SUBTARGET=arcade`
+     bring-up (`1876 -> 8` errors left), then restore UWP OSD forward to `0.289`
+     with Dual-View RW/RX DRC.
 
 ## Repo map
 
 | Path | What |
 | --- | --- |
-| `README.md` | Entry point, scope, status, repo-level Mermaid diagram |
-| `docs/goals.md` | Objectives, non-goals, definition of done |
-| `docs/environment.md` | Machine audit, licensing (with EULA quotes), what was provisioned and how it was verified |
-| `docs/install-guide.md` | Step-by-step reproduction of the provisioning, separate from the why/evidence in environment.md |
-| `docs/devmode-limitations.md` | Sourced platform constraints: W^X memory, JIT, lifecycle, API gaps |
-| `docs/filesystem.md` | UWP file access strategies on Xbox |
-| `docs/port-recipe.md` | The five-step pattern every working reference port follows |
-| `docs/stack-inventory.md` | The SternXD/worleydl toolchain ecosystem (`uwp-dep`, `SDL3-uwp`, `mesa-uwp`, `meson-uwp`) |
-| `docs/deploy.md` | Signing, certificate trust, Device Portal deploy |
-| `docs/rust-uwp.md` | Rust-on-UWP feasibility, architecture, decision tree |
-| `docs/spikes/sdl3.md`, `docs/spikes/rust.md` | The two proof-of-environment spikes |
-| `docs/targets/{ymir,gopher64,mame}.md` | Deferred port dossiers, ranked by tractability |
-| `scripts/provision-uwp.cmd` | The exact script run to provision this machine |
-| `.baseline/` | Gitignored pre-provisioning `state.json` snapshots, for diffing |
+| `README.md` | Entry point, shipped portfolio, knowledge map, status |
+| `docs/goals.md` | Phase 1 completed milestones & Phase 2 objectives |
+| `docs/environment.md` | Active `YODA` + CI setup, production build traps, historical `W11-4NSYSB4` SAM/licensing audit |
+| `docs/install-guide.md` | Step-by-step Build Tools CLI provisioning guide |
+| `docs/devmode-limitations.md` | Retail-verified Xbox Dev Mode limits (RAM, stack, tile-launch kill, audio, display, input/mouse, optical CD, CRT) |
+| `docs/dynarec-jit.md` | W^X reality (`RX -> RW` fails!), Dual-View RW/RX mapping, arena sizing, emitter/TLB/SMC/RSP JIT lessons |
+| `docs/vulkan-dozen.md` | Vulkan 1.2 via `marcelofrau/mesa-uwp` (`vulkan_dzn.dll`), `SraKmd_arden` caps, DXIL/cache/barrier/D-35 fixes, rendering comparison |
+| `docs/rust-uwp.md` | Tier-3 `x86_64-uwp-windows-msvc` `staticlib` + `-Z build-std`, crate matrix, production pitfalls |
+| `docs/filesystem.md` | `*FromAppW`, `runFullTrust`, `FileOpenPicker`, `CustomDevice` optical CD, NTFS USB `icacls` |
+| `docs/port-recipe.md` | Battle-tested 2026 port blueprint (C++20 / Rust / Vulkan / XAudio2 DRC / HTTP probe / CI) |
+| `docs/stack-inventory.md` | Shipped portfolio & ecosystem library inventory |
+| `docs/deploy.md` | Signing, `build_number.txt` WFP rule, `windows-2025` CI ZIPs, Device Portal `:11443`, HTTP probes |
+| `docs/probe-harness.md` | Architecture & protocol spec for the Agent-Driven Xbox Probe Harness |
+| `docs/spikes/{sdl3,rust}.md` | Completed spike records (superseded by `Ymir` and `gopher64`) |
+| `docs/targets/{ymir,gopher64,mame}.md` | Port dossiers (`Ymir` shipped, `gopher64` shipped, `MAME` in progress) |
+| `scripts/provision-uwp.cmd` | Build Tools CLI provisioning script |
 
 ## Conventions
 
-- **Diagrams are always Mermaid**, never ASCII art — GitHub renders it natively.
-  Every doc that explains a flow, chain, or architecture should have one.
-- Every non-obvious claim in the docs is **sourced with a `file:line` reference**
-  into a reference project, or marked as inferred/unverified. Don't add
-  speculation without flagging it as such.
-- Component/package IDs for Visual Studio: **verify against the local
-  `catalog.json`** (`C:\ProgramData\Microsoft\VisualStudio\Packages\_Instances\<id>\catalog.json`)
-  before writing them into a doc or script. `vs_installer.exe modify --add
-  <unknown-id>` fails **silently** — this has already caused one documented
-  wrong instruction (`Windows10SDK.19041`, which doesn't exist in the 18.x
-  channel).
-- Commit messages: explain *why*, not just *what* — match the style already in
-  `git log`.
+- **Diagrams are always Mermaid**, never ASCII art.
+- **Cite every non-obvious claim** with `repo/path/file:line`, commit SHA, or
+  measured Xbox log output.
+- **Verify Visual Studio component IDs against local `catalog.json`** before
+  writing them into docs or scripts (`vs_installer.exe modify --add` ignores
+  unknown IDs silently).
+- **Commit messages explain *why*, not just *what*.**
