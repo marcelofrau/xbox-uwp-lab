@@ -135,6 +135,17 @@ spikes via mid-gameplay arena flushes (`gopher64/docs/xbox-port/26-dynarec-check
 | D-29 | 128 MiB / 65,536 blocks | *GoldenEye 007* reached `130,923 KiB` / `72,310` entries and *Perfect Dark* reached `126,985 KiB` / `76,020` entries, causing mid-gameplay flushes and `37.81 ms` stalls |
 | **Final (D-37/D-38)** | **256 MiB VR4300** (128 MiB fallback) / **98,304 entries** + **32 MiB RSP** | **0 flushes** across extended gameplay; *Perfect Dark* peaked at `174 MiB` arena / `~1,100 MB` total process RAM (out of `5,120 MB` Game Mode budget) (`arena.rs:14,415-416`, `jit.rs:242`, `rsp_jit.rs:22`, `checklist.md:221`) |
 
+> [!IMPORTANT]
+> **Hard Dual-View Ceiling Discovered (`2026-12-29`, [Series X baseline](experiments/2026-12-29-series-x-baseline.md)):**
+> Xbox Series X SystemOS (`10.0.26100.9691`) enforces a strict **`1,024 MB`
+> simultaneous mapped-view quota** on `MapViewOfFileFromApp`
+> (`ERROR_NOT_ENOUGH_MEMORY = 8`). Because a Dual-View RW/RX arena maps **two**
+> simultaneous views of the same section, the theoretical upper bound across all
+> Dual-View arenas combined is **`512 MiB` of code** (`2 × 512 MiB = 1,024 MiB`,
+> minus any other active `MapViewOfFileFromApp` views). `gopher64`'s
+> `256 MiB + 32 MiB = 288 MiB` (`576 MiB` of views) sits comfortably inside this
+> ceiling.
+
 ### The arena-wrap dangling-pointer trap
 
 On *Cruis'n USA* frame 4354, a `0xC0000005` crash occurred because

@@ -12,13 +12,33 @@ source file, or explicitly flagged as still open.
 
 ## 1. Memory, Game Mode vs. App Mode, and Thread Stack
 
-- **Measured retail Xbox RAM ceiling:**
+- **Measured retail Xbox Series X RAM & Virtual Memory ceilings (`10.0.26100.9691`,
+  [2026-12-29 baseline](experiments/2026-12-29-series-x-baseline.md)):**
   - **Game Mode** (`<rescap:Capability Name="expandedResources" />` + Dev Home
-    `App type: Game`): **`5,120 MB` (5 GB)** usable RAM, verified via
-    `AppMemoryManager` in `gopher64` (e.g., *Perfect Dark* with a 256 MiB JIT
-    arena peaked at `~1,100 / 5,120 MB`; *Cruis'n USA* used `869.8 MB`,
-    `gopher64/docs/xbox-port/26-dynarec-checklist.md:221`, `memory-handoff.md:59`).
-  - **App Mode** (default when installed without switching to Game): **`~1 GB`**
+    `App type: Game` or `DefaultUWPContentTypeToGame=true`): **`5,120 MB` (5 GB)**
+    hard cap (`MemoryManager::AppMemoryUsageLimit` and `GlobalMemoryStatusEx`
+    `total_phys_mb = total_pagefile_mb = 5120`). `TrySetAppMemoryUsageLimit`
+    rejects requests > 5,120 MB (`6144`, `8192`, `12288` all return `false`).
+  - **Untouched `MEM_COMMIT` counts 1:1:** Both `commit_untouched` and
+    `commit_touched` via `VirtualAllocFromApp` stop at `4,992 MB` allocated
+    (`peak_usage_mb = 5,031 MB`) with `ERROR_COMMITMENT_LIMIT (1455)` — clean
+    failure if checked, zero overcommit.
+  - **`MEM_RESERVE` is effectively free:** Sweeping `32,768 MB` (32 GB) of
+    `VirtualAllocFromApp(MEM_RESERVE)` used only `+0.07 MB` of `AppMemoryUsage`
+    (`max_app_addr = 0x00007FFFFFFEFFFF`).
+  - **NEW — Hard `1,024 MB` simultaneous `MapViewOfFileFromApp` quota:** Both
+    pagefile-backed and disk-backed simultaneous views stop at **exactly
+    `1,024 MB`** (`ERROR_NOT_ENOUGH_MEMORY = 8`), verified identically at 64,
+    128, and 256 MB step sizes!
+  - **NEW — Disk-backed `file_map` does NOT count against the 5 GB RAM cap:**
+    Mapping & writing **1,024 MB** simultaneous views over a `TempState` NVMe
+    file increased `AppMemoryUsage` by only **`~2.0 MB`** (`29.3 -> 31.3 MB`).
+    With a 128 MB rolling window (`--rolling-view`), **`8,192 MB` (8 GB)** was
+    mapped and written cleanly while `AppMemoryUsage` stayed flat at **`29.48 MB`**!
+  - **VM hints & Large Pages:** `OfferVirtualMemory`, `ReclaimVirtualMemory`,
+    and `DiscardVirtualMemory` all return `0` (`ERROR_SUCCESS`);
+    `MEM_LARGE_PAGES` fails with `1314` (`ERROR_PRIVILEGE_NOT_HELD`).
+  - **App Mode** (default when `DefaultUWPContentTypeToGame=false`): **`~1 GB`**
     cap — and on Xbox One, App Mode also restricts D3D12 down to FL 10.1
     (`scummvm-uwp/docs/XBOX-TILE-LAUNCH-KILL.md`).
   - **Debugger mask:** Running under the Visual Studio remote debugger lifts
@@ -58,19 +78,23 @@ Summary of retail Xbox measurements:
 
 ---
 
-## 3. Memory Mapping — Placeholders Still Unproven on Console
+## 3. Memory Mapping — Placeholders & Aliasing NOW PROVEN WORKING (`26100.9691`)
 
-`ppsspp/Common/MemArenaWin32.cpp:53-65` (commit `67b4b68005`) recorded that
-`CreateFileMappingFromApp` + `VirtualAlloc2FromApp(MEM_RESERVE_PLACEHOLDER)` +
-`MapViewOfFile3FromApp` compiled and linked, yet failed at runtime with
-`ERROR_INVALID_ADDRESS` (487), forcing PPSSPP to use software address masking
-(`MASKED_PSP_MEMORY`). Xenia's UWP branch still references `VirtualAlloc2FromApp`
-(`xenia-canary-uwp/src/xenia/base/memory_win.cc:263`).
+Historically, `ppsspp/Common/MemArenaWin32.cpp:53-65` (commit `67b4b68005`)
+recorded that `VirtualAlloc2FromApp(MEM_RESERVE_PLACEHOLDER)` +
+`MapViewOfFile3FromApp` failed at runtime with `ERROR_INVALID_ADDRESS` (487),
+contradicting Xenia's UWP branch (`memory_win.cc:263`).
 
-This contradiction remains an explicit **Priority #1 experiment** for the
-[Xbox Probe Harness](probe-harness.md) on current 2026 Xbox Series OS builds.
-Until re-verified, do not design an emulator's memory map around placeholder
-view aliasing.
+**Resolved on retail Xbox Series X (`10.0.26100.9691`, 2026-12-29,
+[baseline report](experiments/2026-12-29-series-x-baseline.md)):**
+- `VirtualAlloc2FromApp(MEM_RESERVE | MEM_RESERVE_PLACEHOLDER)` → **`ok` (`0`)**
+- `VirtualFree(MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER)` split → **`ok` (`0`)**
+- Dual `MapViewOfFile3FromApp(..., MEM_REPLACE_PLACEHOLDER)` aliasing → **`ok` (`0`),
+  wrote `0xDEADBEEF` to view 1 and read back `0xDEADBEEF` from view 2!**
+
+Hardware memory mirroring / fastmem via placeholders **is viable** on modern
+Xbox Series X OS builds, subject to the `1,024 MB` simultaneous mapped-view
+quota documented in §1.
 
 ---
 
@@ -294,8 +318,19 @@ CD at **99.98% cache hit rate, 823.9 KB/s / 4.78×, 0 SCSI errors, 60 fps**,
   / `internetClientServer` to an existing package identity may not refresh
   Xbox's AppContainer firewall rules unless the **MSIX version number bumps**.
   Auto-increment `build_number.txt` on every build.
-- **Loopback blocked in AppContainer:** Localhost connections require
-  `CheckNetIsolation` exemption (`loopback-exempt.ps1` or `xb-homebrew-vault`).
+- **Loopback & Local IPC boundary (measured on retail Xbox Series X
+  `26100.9691`, [baseline report](experiments/2026-12-29-series-x-baseline.md)):**
+  - **Intra-process loopback WORKS without `CheckNetIsolation`:** Winsock2
+    TCP/UDP on `127.0.0.1`, `::1`, and the console's own LAN IP (`~0.8–1.3 ms`),
+    plus WinRT `StreamSocketListener`/`StreamSocket` (`localhost`, `127.0.0.1`,
+    LAN IP) all succeed!
+  - **Local Named Pipes (`\\.\pipe\LOCAL\...`) WORK (`0.31 ms` RTT!)** via
+    `CreateNamedPipeW` (`kernelbase.dll`) + `CreateFile2FromAppW` — the fastest
+    local IPC channel inside AppContainer.
+  - **`AF_UNIX` is NOT supported** (`WSAEAFNOSUPPORT = 10047`).
+  - **Cross-process connections to SystemOS services (e.g., Device Portal
+    `127.0.0.1:11443` and `<lan-ip>:11443`) are silently dropped by WFP**
+    (`WSAETIMEDOUT = 10060`) — even over the console's own LAN IP.
 - **Packaging asset gate (`APPX1619`):** Exact tile/logo/splash dimensions are
   mandatory (e.g., 200% splash assets); `sm64ex-uwp`'s assetless manifest trick
   works only for quick internal spikes.
@@ -306,15 +341,15 @@ CD at **99.98% cache hit rate, 823.9 KB/s / 4.78×, 0 SCSI errors, 60 fps**,
 
 ---
 
-## Open Questions (Queued for the Probe Harness)
+## Open Questions (Next Probe Harness Experiments)
 
-1. Do `VirtualAlloc2FromApp(MEM_RESERVE_PLACEHOLDER)` and
-   `MapViewOfFile3FromApp` still fail with `ERROR_INVALID_ADDRESS` (487) on
-   2026 Xbox Series OS builds?
-2. Does `GameInput.dll` (`GameInputKindMouse`) work under an Edge-spoofed
-   identity, or is it `E_NOTIMPL` across all Dev Mode identities?
-3. What is the maximum Dual-View executable section size on Series X vs. Series
-   S (`256 MiB`, `512 MiB`, `1 GiB`)?
-4. What exact D3D12 `CheckFeatureSupport` (`OPTIONS`..`OPTIONS21`) and WinRT
-   `RoGetActivationFactory` classes are available on Series X vs. Series S in
-   App Mode vs. Game Mode?
+1. Does `VirtualAllocFromApp` + simultaneous 1,024 MB `file_map` allow
+   `~4,950 MB + 1,024 MB = ~6 GB` simultaneously addressable in RAM at once,
+   and does D3D12 `dedicated_vram_mb (512 MB)` sit inside or outside the
+   5,120 MB `AppMemoryUsageLimit`?
+2. Why did `VirtualProtectFromApp(RX -> RW)` succeed on an unexecuted page in
+   `xbox-probe` (`26100.9691`) while failing on executed JIT pages in `gopher64`?
+3. Does a bundled `GameInput.dll` (`GameInputKindMouse`) work under an
+   Edge-spoofed identity, or return `E_NOTIMPL` across all Dev Mode identities?
+4. How do Series S memory/view ceilings and D3D12 caps compare to the Series X
+   baseline?

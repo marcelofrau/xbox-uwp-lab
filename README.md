@@ -137,7 +137,9 @@ flowchart LR
 
 | Document | Purpose |
 | --- | --- |
-| [**docs/probe-harness.md**](docs/probe-harness.md) | **Design spec** — Agent-Driven Xbox Probe Harness (HTTP `:8765` + Lua 5.4 dynamic bindings + `xbox-probe-mcp`) |
+| [**docs/probe-harness.md**](docs/probe-harness.md) | **Implemented** — Xbox Dev Mode Probe Harness (`harness/`), HTTP `:8765`, Device Portal CLI & `.agents/skills/xbox-probe` skill |
+| [**docs/device-portal-api.md**](docs/device-portal-api.md) | Live-mapped **Xbox Series X Device Portal (`:11443`) REST API** (104 routes, `DefaultUWPContentTypeToGame`, `/ext/screenshot`, `/api/registryeditor/*`) |
+| [**docs/experiments/2026-12-29-series-x-baseline.md**](docs/experiments/2026-12-29-series-x-baseline.md) | **Live Series X (`26100.9691`) baseline** — 1,024 MB `MapView` cap, 8 GB NVMe `file_map` at 29.5 MB RAM, `VirtualAlloc2FromApp` placeholders working, 11-way loopback/IPC matrix |
 | [**docs/goals.md**](docs/goals.md) | Phase 1 completed milestones and Phase 2 objectives |
 | [**docs/environment.md**](docs/environment.md) | Active personal desktop (`YODA`) + CI setup, production build traps, and historical corporate Build Tools licensing audit |
 | [**docs/install-guide.md**](docs/install-guide.md) | Step-by-step Visual Studio Build Tools CLI provisioning guide |

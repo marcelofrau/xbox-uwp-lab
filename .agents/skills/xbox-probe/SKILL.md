@@ -57,6 +57,14 @@ with `--host` / `--port`):
 | Walk PE exports / WinRT classes | `python harness/mcp/xbox_probe_mcp.py api --dump-exports kernelbase.dll --filter Alloc` |
 | D3D12 `CheckFeatureSupport` | `python harness/mcp/xbox_probe_mcp.py d3d12` |
 | Console probe logs | `python harness/mcp/xbox_probe_mcp.py logs --since 0` |
+| Device Portal OS & Xbox info | `python harness/mcp/xbox_probe_mcp.py wdp-info` |
+| Installed packages (filtered) | `python harness/mcp/xbox_probe_mcp.py wdp-packages --filter Probe` |
+| Running processes & systemperf | `python harness/mcp/xbox_probe_mcp.py wdp-processes` |
+| Launch / Stop any app | `python harness/mcp/xbox_probe_mcp.py wdp-launch --pfn XboxUwpLab.Probe` / `wdp-stop` |
+| Live HDMI screenshot (PNG) | `python harness/mcp/xbox_probe_mcp.py wdp-screenshot --out out/shot.png` |
+| Console settings & crash dumps | `python harness/mcp/xbox_probe_mcp.py wdp-settings` / `wdp-dumps` |
+| Registry & hardware devices | `python harness/mcp/xbox_probe_mcp.py wdp-reg --root HKEY_LOCAL_MACHINE --subkey SYSTEM` / `wdp-devices` |
+| App LocalState browser | `python harness/mcp/xbox_probe_mcp.py wdp-fs --folder LocalAppData --package <FullName>` |
 
 Valid `--mode` values for `memory-sweep`:
 `reserve`, `commit_untouched`, `commit_touched`, `pagefile_map`, `file_map`

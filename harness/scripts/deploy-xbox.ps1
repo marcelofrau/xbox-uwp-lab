@@ -47,33 +47,50 @@ if ($User) {
 }
 
 Write-Host "Connecting to Device Portal at $baseUrl ..."
-$infoResp = Invoke-WebRequest -Uri "$baseUrl/api/os/info" -Headers $headers -SkipCertificateCheck -SessionVariable sess
-$csrf = ($sess.Cookies.GetCookies($baseUrl) | Where-Object { $_.Name -eq 'CSRF-Token' } | Select-Object -First 1).Value
-if ($csrf) { $headers['X-CSRF-Token'] = $csrf }
+$curlAuth = if ($User) { @('-u', "${User}:${Pass}") } else { @() }
+$hdrOut = & curl.exe -s -k @curlAuth -D - -o NUL "$baseUrl/api/os/info"
+$csrf = ''
+if ($hdrOut -match 'CSRF-Token=([^;\r\n]+)') { $csrf = $Matches[1] }
+if ($csrf) {
+    $headers['X-CSRF-Token'] = $csrf
+    $headers['Cookie'] = "CSRF-Token=$csrf"
+}
 
 Write-Host "Uploading $($msix.Name) ..."
 $fileName = [Uri]::EscapeDataString($msix.Name)
-$form = @{ file = Get-Item -LiteralPath $msix.FullName }
-Invoke-RestMethod -Method Post -Uri "$baseUrl/api/app/packagemanager/package?package=$fileName" `
-    -Headers $headers -Form $form -WebSession $sess -SkipCertificateCheck | Out-Null
+$curlForm = @('-F', "file=@$($msix.FullName);filename=$($msix.Name)")
+$vclibs = Join-Path $msix.Directory.FullName 'Dependencies\x64\Microsoft.VCLibs.x64.14.00.appx'
+if (Test-Path $vclibs) {
+    $curlForm += @('-F', "dep0=@$vclibs;filename=Microsoft.VCLibs.x64.14.00.appx")
+}
+$curlHdrs = if ($csrf) { @('-H', "X-CSRF-Token: $csrf", '-H', "Cookie: CSRF-Token=$csrf") } else { @() }
+$uploadOut = & curl.exe -s -k -w "`nHTTP_CODE:%{http_code}" @curlAuth @curlHdrs -X POST "$baseUrl/api/app/packagemanager/package?package=$fileName" @curlForm
+if ($uploadOut -notmatch 'HTTP_CODE:20[02]') {
+    throw "Package upload failed: $uploadOut"
+}
 
 Write-Host "Waiting for install to complete ..."
 for ($i = 0; $i -lt 60; $i++) {
     Start-Sleep -Seconds 1
-    $st = Invoke-RestMethod -Uri "$baseUrl/api/app/packagemanager/state" -Headers $headers -WebSession $sess -SkipCertificateCheck
-    if ($st.Reason -eq 0 -and -not $st.IsInstalling) { break }
-    if ($st.Code -and $st.Code -ne 0) { throw "Install failed: Code=$($st.Code) Reason=$($st.ReasonText)" }
+    try {
+        $st = Invoke-RestMethod -Uri "$baseUrl/api/app/packagemanager/state" -Headers $headers -SkipCertificateCheck
+        if ($st.PSObject.Properties['Success'] -and $st.Success -eq $true) { break }
+        if ($st.PSObject.Properties['Code'] -and $st.Code -ne 0) { throw "Install failed: Code=$($st.Code) Reason=$($st.Reason)" }
+    } catch {
+        if ($_.Exception.Message -match '404') { break }
+        throw
+    }
 }
 
-$pkgs = Invoke-RestMethod -Uri "$baseUrl/api/app/packagemanager/packages" -Headers $headers -WebSession $sess -SkipCertificateCheck
+$pkgs = Invoke-RestMethod -Uri "$baseUrl/api/app/packagemanager/packages" -Headers $headers -SkipCertificateCheck
 $pkg = $pkgs.InstalledPackages | Where-Object { $_.PackageFamilyName -like 'XboxUwpLab.Probe*' } | Select-Object -First 1
 if (-not $pkg) { throw "XboxUwpLab.Probe not found in InstalledPackages after install." }
 
 $aumidB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pkg.PackageRelativeId))
 $pfnB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pkg.PackageFullName))
-Write-Host "Launching $($pkg.PackageRelativeId) ..."
-Invoke-RestMethod -Method Post -Uri "$baseUrl/api/taskmanager/app?appid=$aumidB64&package=$pfnB64" `
-    -Headers $headers -WebSession $sess -SkipCertificateCheck | Out-Null
+Write-Host "Launching $($pkg.PackageRelativeId) (FullName=$($pkg.PackageFullName)) ..."
+Invoke-RestMethod -Method Post -Uri "$baseUrl/api/taskmanager/app?appid=$([Uri]::EscapeDataString($aumidB64))&package=$([Uri]::EscapeDataString($pfnB64))" `
+    -Headers $headers -SkipCertificateCheck | Out-Null
 
 if (-not $SkipWaitHealth) {
     Write-Host "Waiting for http://${XboxIp}:${ProbePort}/api/health ..."

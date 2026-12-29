@@ -83,7 +83,9 @@ hardware probe lab** for porting software to Xbox Series X|S in Developer Mode
 | `docs/port-recipe.md` | Battle-tested 2026 port blueprint (C++20 / Rust / Vulkan / XAudio2 DRC / HTTP probe / CI) |
 | `docs/stack-inventory.md` | Shipped portfolio & ecosystem library inventory |
 | `docs/deploy.md` | Signing, `build_number.txt` WFP rule, `windows-2025` CI ZIPs, Device Portal `:11443`, HTTP probes |
-| `docs/probe-harness.md` | Architecture & protocol spec for the Agent-Driven Xbox Probe Harness |
+| `docs/probe-harness.md` | Xbox Dev Mode Probe Harness (`harness/`), HTTP `:8765`, CLI & workspace skill |
+| `docs/device-portal-api.md` | Live-verified Xbox Series X Device Portal (`:11443`) REST API map (104 routes) |
+| `docs/experiments/2026-12-29-series-x-baseline.md` | Retail Series X (`26100.9691`) baseline measurements (memory >5 GB, loopback/IPC, D3D12, PE/WinRT) |
 | `docs/spikes/{sdl3,rust}.md` | Completed spike records (superseded by `Ymir` and `gopher64`) |
 | `docs/targets/{ymir,gopher64,mame}.md` | Port dossiers (`Ymir` shipped, `gopher64` shipped, `MAME` in progress) |
 | `scripts/provision-uwp.cmd` | Build Tools CLI provisioning script |
