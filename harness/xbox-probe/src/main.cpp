@@ -530,11 +530,39 @@ private:
             m_d2dCtx->DrawText(wHdr.c_str(), static_cast<UINT32>(wHdr.size()), m_fmtTitle.Get(),
                                D2D1::RectF(68.0f, 48.0f, 1852.0f, 100.0f), m_brushGreen.Get());
 
+            // Live benchmark panel (right) shrinks the log console when active.
+            auto hud = xbprobe::HudGet();
+            float logRight = hud.active ? 940.0f : 1872.0f;
+            if (hud.active) {
+                const float L = 960.0f, R = 1872.0f;
+                m_d2dCtx->FillRectangle(D2D1::RectF(L, 128.0f, R, 1032.0f), m_brushPanel.Get());
+                m_d2dCtx->DrawRectangle(D2D1::RectF(L, 128.0f, R, 1032.0f), m_brushGreen.Get(), 2.0f);
+                std::wstring wt = xbprobe::Utf8ToWide(hud.title);
+                m_d2dCtx->DrawText(wt.c_str(), static_cast<UINT32>(wt.size()), m_fmtTitle.Get(),
+                                   D2D1::RectF(L + 20, 140.0f, R - 20, 190.0f), m_brushGreen.Get());
+                float y = 204.0f;
+                for (const auto& b : hud.bars) {
+                    double v = b.value < 0 ? 0 : (b.value > 1 ? 1 : b.value);
+                    std::wstring wl = xbprobe::Utf8ToWide(b.label + "  " + b.text);
+                    m_d2dCtx->DrawText(wl.c_str(), static_cast<UINT32>(wl.size()), m_fmtBody.Get(),
+                                       D2D1::RectF(L + 20, y, R - 20, y + 28), m_brushText.Get());
+                    y += 30;
+                    m_d2dCtx->DrawRectangle(D2D1::RectF(L + 20, y, R - 20, y + 18), m_brushDim.Get(), 1.0f);
+                    m_d2dCtx->FillRectangle(D2D1::RectF(L + 22, y + 2, L + 22 + static_cast<float>(v) * (R - L - 44), y + 16), m_brushGreen.Get());
+                    y += 30;
+                }
+                std::string txt;
+                for (const auto& ln : hud.lines) { txt += ln; txt += "\n"; }
+                std::wstring wtxt = xbprobe::Utf8ToWide(txt);
+                m_d2dCtx->DrawText(wtxt.c_str(), static_cast<UINT32>(wtxt.size()), m_fmtBody.Get(),
+                                   D2D1::RectF(L + 20, y + 8, R - 20, 1016.0f), m_brushText.Get());
+            }
+
             // Live scrolling log console
-            m_d2dCtx->FillRectangle(D2D1::RectF(48.0f, 128.0f, 1872.0f, 1032.0f), m_brushPanel.Get());
-            m_d2dCtx->DrawRectangle(D2D1::RectF(48.0f, 128.0f, 1872.0f, 1032.0f), m_brushDim.Get(), 1.5f);
+            m_d2dCtx->FillRectangle(D2D1::RectF(48.0f, 128.0f, logRight, 1032.0f), m_brushPanel.Get());
+            m_d2dCtx->DrawRectangle(D2D1::RectF(48.0f, 128.0f, logRight, 1032.0f), m_brushDim.Get(), 1.5f);
             m_d2dCtx->DrawText(wBody.c_str(), static_cast<UINT32>(wBody.size()), m_fmtBody.Get(),
-                               D2D1::RectF(68.0f, 144.0f, 1852.0f, 1016.0f), m_brushText.Get());
+                               D2D1::RectF(68.0f, 144.0f, logRight - 20.0f, 1016.0f), m_brushText.Get());
             m_d2dCtx->EndDraw();
         }
 

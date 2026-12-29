@@ -316,6 +316,12 @@ def dispatch_tool(name: str, args: dict[str, Any], default_host: str, default_po
         return call_xbox(host, port, "POST", "/api/probe/memory/deep", args, timeout=180.0)
     if name == "xbox_memory_pager":
         return call_xbox(host, port, "POST", "/api/probe/memory/pager", args, timeout=120.0)
+    if name == "xbox_bench":
+        body = {k: v for k, v in args.items() if k not in ("host", "port") and v is not None}
+        return call_xbox(host, port, "POST", "/api/probe/bench", body, timeout=1800.0)
+    if name == "xbox_memory_x":
+        body = {k: v for k, v in args.items() if k not in ("host", "port") and v is not None}
+        return call_xbox(host, port, "POST", "/api/probe/memory/x", body, timeout=600.0)
     if name == "xbox_packagemanager":
         return call_xbox(host, port, "POST", "/api/probe/packagemanager", {})
     if name == "xbox_packagemanager_ops":
@@ -479,6 +485,21 @@ def main() -> int:
     mp = sub.add_parser("memory-pager")
     mp.add_argument("--virtual-gb", type=int, default=8)
     mp.add_argument("--faults", type=int, default=512)
+    mx = sub.add_parser("memory-x", help="Phase 2 >5 GB exploration: vm|commit|alias|quota|compress|io")
+    mx.add_argument("--test", required=True, choices=["vm", "commit", "alias", "quota", "compress", "io"])
+    mx.add_argument("--private-mb", type=int, default=None); mx.add_argument("--section-mb", type=int, default=None)
+    mx.add_argument("--file-mb", type=int, default=None); mx.add_argument("--unique-mb", type=int, default=None)
+    mx.add_argument("--virtual-mb", type=int, default=None); mx.add_argument("--churn", type=int, default=None)
+    mx.add_argument("--view-mb", type=int, default=None); mx.add_argument("--mb", type=int, default=None)
+    mx.add_argument("--reads", type=int, default=None)
+    mx.add_argument("--backing", default=None, choices=["reserve", "commit", "file"])
+    mx.add_argument("--d3d-mb", type=int, default=None)
+    bn = sub.add_parser("bench", help="Sustained load + real codecs: stress|codec|zram|ioring (live on TV HUD)")
+    bn.add_argument("--test", required=True, choices=["stress", "codec", "zram", "zram2", "ioring"])
+    for a in ("threads", "seconds", "mem-mb", "mb", "chunk-kb", "virtual-mb", "hot-mb", "pool-mb", "ops", "window-mb",
+              "reserve-mb", "evictors"):
+        bn.add_argument(f"--{a}", type=int, default=None)
+    bn.add_argument("--no-pin", action="store_true"); bn.add_argument("--data", default=None)
     sub.add_parser("packagemanager")
     sub.add_parser("packagemanager-ops")
     pi = sub.add_parser("package-install"); pi.add_argument("--uri", required=True)
@@ -570,6 +591,12 @@ def main() -> int:
             "virtual_gb": getattr(args, "virtual_gb", 8),
             "faults": getattr(args, "faults", 512),
         }),
+        "memory-x": ("xbox_memory_x", {k: getattr(args, k, None) for k in (
+            "test", "private_mb", "section_mb", "file_mb", "unique_mb", "virtual_mb", "churn", "view_mb", "mb", "reads",
+            "backing", "d3d_mb")}),
+        "bench": ("xbox_bench", {**{k: getattr(args, k, None) for k in (
+            "test", "threads", "seconds", "mem_mb", "mb", "chunk_kb", "virtual_mb", "hot_mb", "pool_mb", "ops",
+            "window_mb", "data", "reserve_mb", "evictors")}, **({"pin": False} if getattr(args, "no_pin", False) else {})}),
         "packagemanager": ("xbox_packagemanager", {}),
         "packagemanager-ops": ("xbox_packagemanager_ops", {}),
         "package-install": ("xbox_package_install", {"uri": getattr(args, "uri", "")}),

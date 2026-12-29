@@ -255,6 +255,10 @@ void HttpProbeServer::HandleClient(uintptr_t client_sock) {
             ctx->response = HandleMemoryDeep(ctx->body);
         } else if (ctx->path == "/api/probe/memory/pager") {
             ctx->response = HandleMemoryPager(ctx->body);
+        } else if (ctx->path == "/api/probe/bench") {
+            ctx->response = HandleBench(ctx->body);
+        } else if (ctx->path == "/api/probe/memory/x") {
+            ctx->response = HandleMemoryX(ctx->body);
         } else if (ctx->path == "/api/probe/packagemanager") {
             ctx->response = HandlePackageManagerProbe();
         } else if (ctx->path == "/api/probe/packagemanager/ops") {

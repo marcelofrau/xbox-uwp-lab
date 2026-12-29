@@ -55,6 +55,8 @@ with `--host` / `--port`):
 | OS file-cache knee benchmark | `python harness/mcp/xbox_probe_mcp.py memory-cachesize --private-mb 2048 --total-mb 4096` |
 | Kernel RAM / AWE / WriteWatch / Decommit | `python harness/mcp/xbox_probe_mcp.py memory-deep` |
 | Transparent 8–16 GB VEH demand pager | `python harness/mcp/xbox_probe_mcp.py memory-pager --virtual-gb 16 --faults 1024` |
+| Sustained CPU/RAM burst, LZ4/zstd codecs, end-to-end ZRAM pager, IoRing (live on TV HUD) | `python harness/mcp/xbox_probe_mcp.py bench --test stress\|codec\|zram\|ioring` |
+| >5 GB exploration battery (VM census, commit ceiling, alias/dedup, view quota, Rtl compression, async NVMe/IoRing) | `python harness/mcp/xbox_probe_mcp.py memory-x --test vm\|commit\|alias\|quota\|compress\|io` |
 | Native `PackageManager` enumerate | `python harness/mcp/xbox_probe_mcp.py packagemanager` |
 | `PackageManager` dry ops & catalog | `python harness/mcp/xbox_probe_mcp.py packagemanager-ops` |
 | Install local `.msix` natively | `python harness/mcp/xbox_probe_mcp.py package-install --uri "file:///Q:/.../app.msix"` |

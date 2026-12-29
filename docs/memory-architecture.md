@@ -95,6 +95,16 @@ with **zero OS `pagefile.sys`** (`GlobalMemoryStatusEx`:
 | D3D12 `DEFAULT` & `UPLOAD` heaps (`SraKmd_arden`) | **`4,096 MB` reached** (`dxgi_budget = 4,147.2 MB`) | **Shares the same 5,120 MB Game Mode budget** (`NON_LOCAL = 0 MB`, `L1` heap `0x80070057`) |
 | `MEM_LARGE_PAGES` / `AllocateUserPhysicalPages` (AWE) | **Blocked** | `1314` (`ERROR_PRIVILEGE_NOT_HELD`) |
 | `GetPhysicallyInstalledSystemMemory` | **Blocked** | `5` (`ERROR_ACCESS_DENIED`) |
+| VM census (`K32GetPerformanceInfo` + `SystemProcessInformation`) | **App is alone in the VM** (`processes: 2` = idle + app) | Kernel `~157 MB`; commit limit = physical = `5,120 MB` ([memx](experiments/2026-12-29-memx-exploration.md)) |
+| Pagefile `SEC_COMMIT` section at private ceiling | **Fails** (`1455`) | Shares the same commit pool |
+| **Dirty file-backed views at private ceiling** | **`3,072 MB` written, `714 MB/s`, readback OK** | Only backing that grows past 5 GB ([memx §2](experiments/2026-12-29-memx-exploration.md)) |
+| `SEC_RESERVE` views simultaneous | **`8,192 MB` mapped (test cap), no failure** | 1,024 MB quota applies **only to file-backed views** (`SEC_COMMIT` also ≥ 8 GB) ([bench §4](experiments/2026-12-29-bench-stress-codec-zram.md)) |
+| D3D12 `DEFAULT` 2 GB + CPU commit | **CPU stops at `3,008 MB`** | GPU and CPU share one commit pool |
+| **End-to-end VEH + LZ4 + NVMe pager** | **12,288 MB guest data in ~3.9 GB app RAM, 0 bad chunks / 0 lost updates (4 threads)** | v2: pool fault 33 µs, cold 342 µs when evictors keep up ([bench §6](experiments/2026-12-29-bench-stress-codec-zram.md)) |
+| Pagefile-backed committed sections (all together) | **~1 GB total**, then `8` / `1455` | Separate from the 5 GB private budget |
+| `VirtualProtectFromApp` RO→RW on a `PAGE_READONLY` view | **Refused** | Remap RW with placeholders instead |
+| CPU capacity available to the app | **~6 of 8 cores** | 8 threads scale only to 6.12× |
+| 64 KB alias slots (dedup) | **`4,096 MB` VA over `64 MB`**, `1.8 µs` map, `8.8 µs` remap | `+72 MB` overhead ([memx §4](experiments/2026-12-29-memx-exploration.md)) |
 
 ---
 

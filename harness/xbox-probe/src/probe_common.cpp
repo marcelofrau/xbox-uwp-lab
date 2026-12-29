@@ -279,4 +279,22 @@ bool RunSehed(void (*fn)(void*), void* ctx, uint32_t* exception_code_out) {
     }
 }
 
+namespace {
+std::mutex g_hud_mu;
+HudPanel g_hud;
+} // namespace
+
+void HudSet(const std::string& title, const std::vector<std::string>& lines, const std::vector<HudBar>& bars) {
+    std::lock_guard<std::mutex> lk(g_hud_mu);
+    g_hud.active = true;
+    g_hud.title = title;
+    g_hud.lines = lines;
+    g_hud.bars = bars;
+}
+
+HudPanel HudGet() {
+    std::lock_guard<std::mutex> lk(g_hud_mu);
+    return g_hud;
+}
+
 } // namespace xbprobe

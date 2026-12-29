@@ -33,7 +33,18 @@ double QpcNowUs();
 // Returns true if fn returned normally, false if an OS exception occurred.
 bool RunSehed(void (*fn)(void*), void* ctx, uint32_t* exception_code_out);
 
+// Live benchmark panel drawn on the TV HUD (right side). Thread-safe; never call from a VEH.
+struct HudBar { std::string label; double value = 0.0; /* 0..1 */ std::string text; };
+struct HudPanel { bool active = false; std::string title; std::vector<std::string> lines; std::vector<HudBar> bars; };
+void HudSet(const std::string& title, const std::vector<std::string>& lines, const std::vector<HudBar>& bars);
+HudPanel HudGet();
+
+// Synthetic benchmark datasets shared by memx/bench probes:
+// zero|sparse|text|vertex|code|random|mixed.
+void FillBenchDataset(const std::string& kind, std::vector<uint8_t>& buf);
+
 // Probe route handlers (implemented in probe_*.cpp).
+std::string HandleBench(const std::string& body);
 std::string HandleSystemInfo();
 std::string HandleMemoryInfo();
 std::string HandleMemoryLimit(const std::string& body);
@@ -43,6 +54,7 @@ std::string HandleMemoryCombined(const std::string& body);
 std::string HandleMemoryCacheSize(const std::string& body);
 std::string HandleMemoryDeep(const std::string& body);
 std::string HandleMemoryPager(const std::string& body);
+std::string HandleMemoryX(const std::string& body);
 std::string HandlePackageManagerProbe();
 std::string HandlePackageManagerOpsProbe();
 std::string HandlePackageInstall(const std::string& body);
