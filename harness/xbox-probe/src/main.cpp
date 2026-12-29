@@ -31,6 +31,7 @@ using namespace Windows::Networking::Sockets;
 using namespace Windows::Storage;
 using namespace Windows::Storage::Streams;
 using namespace Windows::System;
+using namespace Windows::System::Display;
 using namespace Windows::System::Profile;
 using namespace Windows::UI::Core;
 using Microsoft::WRL::ComPtr;
@@ -367,6 +368,12 @@ public:
             win->Activate();
         }
 
+        // Keep Xbox TV bright & prevent screen dim/sleep during long probe sessions.
+        try {
+            m_displayRequest = ref new DisplayRequest();
+            m_displayRequest->RequestActive();
+        } catch (...) {}
+
         xbprobe::InstallCrashHandler();
         auto paths = xbprobe::UwpGetPaths();
         xbprobe::InitFileLogging(paths.local_folder);
@@ -387,6 +394,9 @@ public:
         }
 
         server.Stop();
+        try {
+            if (m_displayRequest != nullptr) m_displayRequest->RequestRelease();
+        } catch (...) {}
     }
 
     virtual void Uninitialize() {}
@@ -532,6 +542,7 @@ private:
     }
 
     Platform::Agile<CoreWindow> m_window;
+    DisplayRequest^ m_displayRequest = nullptr;
     bool m_closed = false;
     std::string m_version;
     std::string m_lanIp;

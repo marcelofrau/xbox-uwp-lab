@@ -291,6 +291,8 @@ def dispatch_tool(name: str, args: dict[str, Any], default_host: str, default_po
         return call_xbox(host, port, "POST", "/api/probe/memory/cachesize", args, timeout=180.0)
     if name == "xbox_memory_deep":
         return call_xbox(host, port, "POST", "/api/probe/memory/deep", args, timeout=180.0)
+    if name == "xbox_memory_pager":
+        return call_xbox(host, port, "POST", "/api/probe/memory/pager", args, timeout=120.0)
     if name == "xbox_packagemanager":
         return call_xbox(host, port, "POST", "/api/probe/packagemanager", {})
     if name == "xbox_packagemanager_ops":
@@ -383,6 +385,9 @@ def main() -> int:
     cs.add_argument("--step-mb", type=int, default=128)
     md = sub.add_parser("memory-deep")
     md.add_argument("--private-mb", type=int, default=0)
+    mp = sub.add_parser("memory-pager")
+    mp.add_argument("--virtual-gb", type=int, default=8)
+    mp.add_argument("--faults", type=int, default=512)
     sub.add_parser("packagemanager")
     sub.add_parser("packagemanager-ops")
     pi = sub.add_parser("package-install"); pi.add_argument("--uri", required=True)
@@ -448,6 +453,10 @@ def main() -> int:
             "step_mb": getattr(args, "step_mb", 128),
         }),
         "memory-deep": ("xbox_memory_deep", {"private_mb": getattr(args, "private_mb", 0)}),
+        "memory-pager": ("xbox_memory_pager", {
+            "virtual_gb": getattr(args, "virtual_gb", 8),
+            "faults": getattr(args, "faults", 512),
+        }),
         "packagemanager": ("xbox_packagemanager", {}),
         "packagemanager-ops": ("xbox_packagemanager_ops", {}),
         "package-install": ("xbox_package_install", {"uri": getattr(args, "uri", "")}),

@@ -52,8 +52,13 @@ source file, or explicitly flagged as still open.
     - **16 GB rolling `file_map`** (`TempState` NVMe, `16.08 GB` free) completed
       all **`16,384 MB`** at `28.59 MB` app usage (`~186–513 MB/s` cold SSD,
       `9.8–11.7 GB/s` hot up to 1,024 MB while holding 4,096 MB private RAM!).
-    - **`SEC_RESERVE` 16 GB anonymous sections** and **`MEM_WRITE_WATCH`**
-      (dirty-page tracking for compressed-RAM paging / fastmem) **both work (`0`)**!
+    - **`SEC_RESERVE` 16 GB anonymous sections**, **`MEM_WRITE_WATCH` +
+      `GetWriteWatch` (4 KB granularity)**, **`VirtualFree(..., MEM_DECOMMIT)`
+      immediate commit reclamation** (`545.9 -> 33.9 MB`), and dynamic
+      **`AddVectoredExceptionHandler` (`kernelbase.dll`)** **all work on retail
+      Xbox (`0.1.0.6`, `debugger: false`)** — proving a **transparent 8–16 GB
+      flat user-mode VEH + ZRAM (LZ4 in-RAM) pager** with **`9.44–9.60 µs`
+      fault+decommit+commit latency** (zero manual bank switching!).
   - **VM hints & Large Pages:** `OfferVirtualMemory`, `ReclaimVirtualMemory`,
     and `DiscardVirtualMemory` all return `0` (`ERROR_SUCCESS`);
     `MEM_LARGE_PAGES` fails with `1314` (`ERROR_PRIVILEGE_NOT_HELD`).

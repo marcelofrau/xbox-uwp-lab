@@ -42,6 +42,7 @@ std::string HandleMemoryApis();
 std::string HandleMemoryCombined(const std::string& body);
 std::string HandleMemoryCacheSize(const std::string& body);
 std::string HandleMemoryDeep(const std::string& body);
+std::string HandleMemoryPager(const std::string& body);
 std::string HandlePackageManagerProbe();
 std::string HandlePackageManagerOpsProbe();
 std::string HandlePackageInstall(const std::string& body);
