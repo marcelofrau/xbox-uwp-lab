@@ -1,7 +1,17 @@
 # Draft Plan: `xb-vault-uwp` — On-Xbox Homebrew Store, Web Portal & Dev Manager
 
-**Status:** Architectural draft & execution blueprint (grounded in live retail
-Xbox Series X `OS 10.0.26100.9691` measurements and existing donor codebases).
+**Status:** Historical architectural draft (superseded in implementation by
+[`xb-homebrew-vault-uwp`](https://github.com/marcelofrau/xb-homebrew-vault-uwp)
+in C++20/D3D11/ImGui + LAN **Companion Relay v3.0.0**).
+
+> [!IMPORTANT]
+> **2026-12-31 Hardware Update:** Live Series X (`26100.9691`) testing proved
+> that in-app `PackageManager.AddPackageAsync` registers packages only for
+> `XBOX\UserMgr2` (invisible in Dev Home, fails to launch with `0x80070490` /
+> `LaunchAsync() -> false`). See
+> [2026-12-31 `DefaultAccount` audit](experiments/2026-12-31-package-manager-defaultaccount-audit.md)
+> and [docs/native-package-management.md](native-package-management.md) for the
+> proven **LAN Companion Relay** pattern used in production.
 
 > **Goal:** Bring the full power of [`xb-homebrew-vault`](https://github.com/marcelofrau/xb-homebrew-vault),
 > [`x-files-uwp`](https://github.com/marcelofrau/x-files-uwp), and

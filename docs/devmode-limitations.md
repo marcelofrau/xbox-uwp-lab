@@ -423,18 +423,10 @@ CD at **99.98% cache hit rate, 823.9 KB/s / 4.78×, 0 SCSI errors, 60 fps**,
   - **Cross-process connections to SystemOS services (e.g., Device Portal
     `127.0.0.1:11443` and `<lan-ip>:11443`) are silently dropped by WFP**
     (`WSAETIMEDOUT = 10060`) — even over the console's own LAN IP.
-  - **BREAKTHROUGH — Native App Store WITHOUT Loopback (`0.1.0.5`):**
-    Declaring `<rescap:Capability Name="packageManagement" />` enables
-    `Windows.Management.Deployment.PackageManager` **directly from inside UWP**
-    with zero loopback, zero SSH, and zero Device Portal:
-    - `FindPackagesForUser("")` listed all 55 installed packages (`0x00000000`).
-    - `AddPackageAsync("file:///.../LocalState/<app>.msix", ..., ForceApplicationShutdown)`
-      **installed a real self-signed `.msix` in `4.9 s` (`0x00000000`)** with no
-      prior cert trust! (Note: `http://` URIs fail `0x80073CF0` — download to
-      `LocalState` first over normal HTTPS `internetClient`.)
-    - `RemovePackageAsync(fullName)` **uninstalled it in `3.7 s` (`0x00000000`)**.
-    - `GetAppListEntriesAsync()` succeeded (`0x00000000`), enabling direct
-      app launching via `AppListEntry::LaunchAsync()`.
+  - **Native `PackageManager` (`rescap:packageManagement`) — `UserMgr2` vs `DefaultAccount` boundary (`2026-12-31` audit, [full report](experiments/2026-12-31-package-manager-defaultaccount-audit.md)):**
+    - `FindPackagesForUser("")` / `FindPackagesForUser(<DefaultAccount SID>)` succeed (`0x00000000`) and `AppListEntry::LaunchAsync()` launches apps **already registered for `XBOX\DefaultAccount`** offline with zero loopback.
+    - **Critical trap:** In-app `AddPackageAsync`, `AddPackageByUriAsync`, `RequestAddPackageAsync`, and `RegisterPackageByFullNameAsync` (with or without `runFullTrust`) return `0x00000000` but register packages **only for `XBOX\UserMgr2` (`-1004`), never for `XBOX\DefaultAccount` (`-503`)**, and `ProvisionPackageForAllUsersAsync` fails `0x80070005`. `UserMgr2`-only packages do not appear in Dev Home and cannot be launched (`LaunchAsync() -> false`, Dev Home `0x80070490`, WDP `0x8D160120`), even after a console reboot; likewise, UWP `RemovePackageAsync` cannot remove `DefaultAccount` (Device Portal) packages.
+    - **Proven production solution:** **LAN Companion Relay** (`xb-homebrew-vault 3.0.0` on PC/Android exposing an authenticated streaming Device Portal relay on TCP `:8766` + UDP `:8767` auto-discovery). Registers installed apps for `XBOX\DefaultAccount` cleanly and also supports cross-app User Folders (`/api/filesystem/apps/*`) for `x-files-uwp` — zero SSH, zero `CheckNetIsolation`, survives console reboots.
 - **Packaging asset gate (`APPX1619`):** Exact tile/logo/splash dimensions are
   mandatory (e.g., 200% splash assets); `sm64ex-uwp`'s assetless manifest trick
   works only for quick internal spikes.

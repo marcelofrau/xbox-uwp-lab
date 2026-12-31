@@ -129,11 +129,18 @@ With `<rescap:Capability Name="packageManagement" />` declared in
     `PackageOrigin: 5`).
   - **`RemovePackageAsync("XboxUwpLab.StoreTest_0.1.0.1_x64__z6wkybe4bv71c")`**
     → **`ok: true`, `hr: 0x00000000`, `ext_hr: 0x00000000` in `3,740 ms`**!
-  - **Architecture unlocked:** A 100% standalone on-console Xbox Dev Mode
-    homebrew store downloads `.msix` + dependency `.appx` over normal HTTPS
-    (`internetClient`) into `LocalState` and installs/updates/removes/launches
-    them directly via `Windows.Management.Deployment.PackageManager` — **no
-    loopback exemption, no SSH, no PC, survives reboots forever!**
+  - **2026-12-31 Addendum (CRITICAL ERRATUM):** Follow-up testing on this exact
+    Series X (`26100.9691`, see [2026-12-31 `DefaultAccount` audit](2026-12-31-package-manager-defaultaccount-audit.md))
+    revealed that while `AddPackageAsync` returns `0x00000000`, it registers the
+    package **only for `XBOX\UserMgr2` (`-1004`), never for `XBOX\DefaultAccount`
+    (`-503`)** (even with `runFullTrust` or after reboot). `UserMgr2`-only
+    packages do not appear in Dev Home and cannot be launched (`LaunchAsync() ->
+    false`, `0x80070490`, WDP `0x8D160120`). The `0.1.0.5` run missed this
+    because it immediately uninstalled `StoreTest` and only ran
+    `GetAppListEntriesAsync()` on `Package::Current`. Use native
+    `PackageManager` for read-only listing + launching existing `DefaultAccount`
+    apps, and a **LAN Companion Relay** (`xb-homebrew-vault 3.0.0`) for
+    installing/updating/uninstalling launchable apps without SSH or loopback.
 
 ---
 

@@ -1,50 +1,72 @@
-# Native Xbox Dev Mode App Management (`PackageManager`) & Loopback Isolation
+# Native Xbox Dev Mode App Management (`PackageManager`), `DefaultAccount` Trap & Loopback Isolation
+
+> [!IMPORTANT]
+> **2026-12-31 Hardware Erratum (Retail Xbox Series X, `OS 10.0.26100.9691`):**
+> Live follow-up testing in `xb-homebrew-vault-uwp` (`0.9.3.26`–`0.9.3.30`) proved
+> that while in-app `PackageManager::AddPackageAsync` returns `0x00000000`, it
+> registers packages **only for `XBOX\UserMgr2` (SID `-1004`), never for
+> `XBOX\DefaultAccount` (SID `-503`)** — even with `runFullTrust` or after a
+> console reboot. `UserMgr2`-only packages **do not appear in Dev Home and cannot
+> be launched** (`LaunchAsync() -> false`, Dev Home `0x80070490`, WDP `0x8D160120`).
+>
+> **Updated takeaway:** Use native `PackageManager` for **read-only listing**
+> (`FindPackagesForUser`) and **offline launching** (`AppListEntry::LaunchAsync()`)
+> of already-installed apps. For **installing, updating, self-updating, and
+> uninstalling launchable Dev Home apps** (without SSH or loopback exemptions),
+> use a **LAN Companion Relay** (proven live end-to-end with `xb-homebrew-vault 3.0.0`).
+> Full measurements: [2026-12-31 `DefaultAccount` audit](experiments/2026-12-31-package-manager-defaultaccount-audit.md).
 
 Complete engineering reference for how Xbox Series X|S Dev Mode UWP handles
-**loopback networking**, **local IPC**, and **self-contained app installation /
-uninstallation / launching** — including the 2026-12-29 breakthrough proving a
-**100% standalone Xbox Homebrew App Store requires ZERO loopback, ZERO SSH, and
-ZERO `checknetisolation`**.
+**loopback networking**, **local IPC**, native **`PackageManager` user-SID
+isolation**, and the **LAN Companion Relay** pattern.
 
 All results below were verified live on a retail **Xbox Series X**
 (`OS 10.0.26100.9691`, `debugger: false`) via
-[`harness/xbox-probe`](../harness/xbox-probe) (`0.1.0.1`–`0.1.0.5`).
+[`harness/xbox-probe`](../harness/xbox-probe) (`0.1.0.1`–`0.1.0.5`) and
+`xb-homebrew-vault-uwp` (`0.9.3.26`–`0.9.3.30`).
 
 ---
 
-## 1. Old Way (Loopback + SSH) vs. New Way (Native `PackageManager`)
+## 1. Three Architectures Compared (Loopback vs. Native `PackageManager` vs. LAN Companion Relay)
 
 ```mermaid
 flowchart TD
-    subgraph OLD["Old Architecture (Requires External PC / Phone on Every Reboot)"]
+    subgraph OLD["Option A: Loopback Exemption + SSH (Lost on Reboot)"]
         direction LR
-        U1["User runs SSH / Vault on PC
+        U1["User runs SSH
         checknetisolation loopbackexempt -a"] -->|"lost on reboot
         or reinstall!"| APP1["UWP App on Xbox"]
-        APP1 -->|"HTTPS :11443 + Basic Auth
-        + CSRF + multipart"| WDP["Xbox Device Portal
-        (SystemOS)"]
-        WDP --> INST1["Install / List / Uninstall"]
+        APP1 -->|"HTTPS :11443"| WDP1["Xbox Device Portal"]
     end
 
-    subgraph NEW["NEW Proven Architecture (100% Standalone on Xbox — Zero SSH!)"]
+    subgraph NATIVE["Native PackageManager (Read-Only + Launch Only — UserMgr2 Trap!)"]
         direction LR
-        APP2["UWP Store App on Xbox
-        <rescap:Capability Name='packageManagement'/>
-        <Capability Name='internetClient'/>"] -->|"1. Normal HTTPS download
-        (.msix + VCLibs.appx)"| LS["LocalState / TempState
-        (Q:\...\LocalState\)"]
-        LS -->|"2. PackageManager::AddPackageAsync
-        (file:///.../app.msix)"| APPX["Windows Appx Deployment Engine
-        (Built into Xbox Dev Mode OS!)"]
-        APP2 -->|"FindPackagesForUser('')
-        RemovePackageAsync(fullName)
-        AppListEntry::LaunchAsync()"| APPX
+        APP2["UWP App on Xbox
+        rescap:packageManagement"] -->|"FindPackagesForUser()
+        AppListEntry::LaunchAsync()"| OK2["WORKS offline for
+        DefaultAccount apps"]
+        APP2 -->|"AddPackageAsync /
+        RemovePackageAsync"| TRAP["Registers UserMgr2 ONLY!
+        Hidden in Dev Home,
+        cannot launch (0x80070490)"]
+    end
+
+    subgraph RELAY["PROVEN Production Architecture: LAN Companion Relay (Zero SSH, Survives Reboots)"]
+        direction LR
+        APP3["Xbox UWP App
+        (XBVault UWP / X-Files)
+        privateNetworkClientServer"] -->|"LAN HTTP :8766 + X-Relay-Token
+        (auto-paired via UDP :8767 / push)"| COMP["Companion App v3.0.0
+        (PC / Android on same LAN)"]
+        COMP -->|"HTTPS :11443
+        Basic Auth + CSRF + streaming"| WDP3["Xbox Device Portal
+        Registers XBOX\DefaultAccount!"]
     end
 
     style OLD fill:#30363d,color:#c9d1d9
-    style NEW fill:#132a1b,color:#fff,stroke:#238636
-    style APPX fill:#238636,color:#fff
+    style TRAP fill:#da3633,color:#fff
+    style RELAY fill:#132a1b,color:#fff,stroke:#238636
+    style WDP3 fill:#238636,color:#fff
 ```
 
 ---
@@ -67,32 +89,20 @@ trust**):
 | **List user apps** | `PackageManager::FindPackagesForUser(L"")` | **`0x00000000` (55 packages)** | <50 ms | Returns full `Package` objects (`Id->FamilyName`, `Id->FullName`, `DisplayName`, `Version`). |
 | List all-user apps | `PackageManager::FindPackages()` | `0x80070005` (`E_ACCESSDENIED`) | — | Admin-only; always use `FindPackagesForUser(L"")`. |
 | Install from `http://` URI | `AddPackageAsync("http://.../app.msix", ...)` | `0x80073CF0` (Open package failed) | `481 ms` | **Trap:** Appx service refuses plain `http://` URIs directly — download to `LocalState` first! |
-| **Install real self-signed `.msix`** | `AddPackageAsync("file:///Q:/.../LocalState/XboxUwpLab.StoreTest_0.1.0.1_x64.msix", nullptr, ForceApplicationShutdown)` | **`0x00000000` (`ok: true`, `ext_hr: 0`)** | **`4,897 ms`** | Installed real dev-signed `.msix` (`PackageOrigin: 5`) with **no pre-installed cert**! Appeared immediately in `InstalledPackages`. |
-| **Uninstall app** | `RemovePackageAsync(L"XboxUwpLab.StoreTest_0.1.0.1_x64__z6wkybe4bv71c")` | **`0x00000000` (`ok: true`, `ext_hr: 0`)** | **`3,740 ms`** | Cleanly uninstalled the package! |
-| **Launch app** | `Package::GetAppListEntriesAsync()` → `entry->LaunchAsync()` | **`0x00000000` (`count: 1`)** | — | Direct native app launch without Device Portal `/api/taskmanager/app`. |
+| **Install real self-signed `.msix`** | `AddPackageAsync("file:///Q:/.../LocalState/XboxUwpLab.StoreTest_0.1.0.1_x64.msix", nullptr, ForceApplicationShutdown)` | `0x00000000` (`ok: true`, `ext_hr: 0`) — **BUT `UserMgr2`-only!** | **`4,897 ms`** | **2026-12-31 Erratum:** Registers for `XBOX\UserMgr2` (`-1004`) only, never `XBOX\DefaultAccount` (`-503`). Does **not** appear in Dev Home and fails to launch (`LaunchAsync() -> false`, `0x80070490`, WDP `0x8D160120`) even with `runFullTrust` or after reboot! |
+| **Provision for all users** | `ProvisionPackageForAllUsersAsync(familyName)` | **`0x80070005` (`E_ACCESSDENIED`)** | — | Blocked even with `packageManagement` + `runFullTrust`. |
+| **Uninstall app** | `RemovePackageAsync(fullName)` | `0x00000000` for `UserMgr2`-installed apps; **fails / no-op on Device Portal (`DefaultAccount`) apps** | **`3,740 ms`** | Cannot remove `XBOX\DefaultAccount` registrations; use Device Portal / Companion Relay. |
+| **Launch app** | `Package::GetAppListEntriesAsync()` → `entry->LaunchAsync()` | **`true` (`0x00000000`) for `DefaultAccount` apps; `false` for `UserMgr2`-only apps** | — | Native offline launch works cleanly **only** when the target app is registered for `DefaultAccount` (i.e. installed via Device Portal / Companion Relay). |
 
-### Standalone On-Console Store Blueprint (e.g., `xb-homebrew-vault` UWP)
+### Proven Production Store & Multi-App Blueprint (`xb-homebrew-vault-uwp` + `xb-homebrew-vault 3.0.0`)
 
-1. **Manifest capabilities:**
-   - `<Capability Name="internetClient" />` (download catalog & release ZIPs/MSIXs from GitHub/CDN)
-   - `<rescap:Capability Name="packageManagement" />` (list/install/remove packages)
-   - Optional: `<rescap:Capability Name="broadFileSystemAccess" />` + `<uap:Capability Name="removableStorage" />` (install `.msix` directly from a USB stick!)
-2. **Install flow:**
-   - Download the `.msix` (and any `Dependencies\x64\Microsoft.VCLibs.*.appx`) into
-     `ApplicationData::Current->LocalFolder` (or `TemporaryFolder`).
-   - Convert local paths to `file:///Q:/...` URIs (forward slashes!).
-   - Call `PackageManager::AddPackageAsync(pkgUri, depUris, DeploymentOptions::ForceApplicationShutdown)`
-     with an `IAsyncOperationWithProgress` progress bar for the TV UI!
-   - Delete the downloaded `.msix` from `TempState` after install (`Q:\` has
-     `~16 GB` free).
-3. **Update / Uninstall / Launch flow:**
-   - Enumerate installed homebrew via `FindPackagesForUser(L"")`, match by
-     `PackageFamilyName`, compare `PackageVersion` against the catalog.
-   - Uninstall via `RemovePackageAsync(pkg->Id->FullName)`.
-   - Launch via `pkg->GetAppListEntriesAsync()` → `entry->LaunchAsync()`.
-4. **Game Mode tip:** When the user enables `DefaultUWPContentTypeToGame = true`
-   once in Dev Home / Settings, every app installed by the store automatically
-   launches in **Game Mode (5,120 MB)**!
+1. **Offline / Standalone capabilities on Xbox UWP:**
+   - Browse/search catalog (`internetClient`), list installed apps (`FindPackagesForUser`), and launch already-installed `DefaultAccount` apps (`AppListEntry::LaunchAsync()`).
+2. **Full Install / Update / Self-Update / Clean Reinstall / Uninstall (and X-Files User Folders) via Companion Relay:**
+   - `xb-homebrew-vault 3.0.0` (Windows / macOS / Linux / Android) auto-starts a raw `TcpListener` (`:8766`) + `UdpClient` (`:8767`) Relay whenever connected to the console's Device Portal (`zero admin/netsh`).
+   - Auto-pairs with `xb-homebrew-vault-uwp` (push `POST :8765/api/relay/register` + UDP `xbv-discover`) and with secondary apps like `x-files-uwp` (UDP `xbv-discover` with `"xboxPort": 0`), using a per-session 128-bit `X-Relay-Token`.
+   - Streams multipart `.msix`/`.appx` uploads and large file downloads end-to-end (`HttpCompletionOption.ResponseHeadersRead`) with verbatim query strings (`%5C` preserved) and automatic `X-CSRF-Token` injection on all mutating calls.
+   - Live-verified on Series X (`2026-12-31`): installs produce `RegisteredUsers: [XBOX\DefaultAccount]`, appear in Dev Home, launch cleanly, and uninstall cleanly. See [2026-12-31 audit](experiments/2026-12-31-package-manager-defaultaccount-audit.md).
 
 ---
 
@@ -124,20 +134,7 @@ network isolation boundary measured on retail Xbox Series X (`26100.9691`):
 - **Cross-process loopback to SystemOS (`:11443`, `:22`) is silently dropped by
   WFP on every local interface** (IPv4 loopback, IPv6 loopback, RFC1918 LAN IP,
   and global IPv6!).
-- **When you truly need Device Portal from inside an Xbox app** (e.g., cross-app
-  `LocalAppData` file browsing in `x-files-uwp`):
-  - Option A: Official `checknetisolation loopbackexempt -a -n=<PFN>` via SSH
-    (`DevToolsUser@<xbox-ip>`, password from `GET /ext/smb/developerfolder`),
-    automated by `xb-homebrew-vault` / `liberate-loopback.ps1` (must re-apply
-    after console reboot or package reinstall).
-  - Option B: A lightweight **LAN companion relay** on another LAN host
-    forwarding normal LAN requests (`privateNetworkClientServer`) to
-    `https://<xbox-ip>:11443` — survives Xbox reboots and reinstalls with zero
-    SSH.
-- **When you only need an App Store (list / install / update / uninstall /
-  launch):** skip Device Portal and loopback entirely — use native
-  **`Windows.Management.Deployment.PackageManager` + `rescap:packageManagement`**!
-  For the complete architecture combining this with live CPU/RAM/VRAM/IO/Net
-  telemetry graphs, `x-files-uwp` file management, `xb-homebrew-vault` catalog
-  resolution, and `xbox-probe` tooling, see
-  [docs/xbox-web-portal-blueprint.md](xbox-web-portal-blueprint.md).
+- **When you need Device Portal capabilities from inside an Xbox app** (installing/updating/uninstalling launchable `DefaultAccount` apps in `xb-homebrew-vault-uwp`, or browsing cross-app `LocalAppData` User Folders in `x-files-uwp`):
+  - **Recommended (Proven Live 2026-12-31):** **LAN Companion Relay** (`xb-homebrew-vault 3.0.0` on PC or Android forwarding normal LAN `privateNetworkClientServer` requests on `:8766` + UDP `:8767` auto-discovery to `https://<xbox-ip>:11443`) — survives Xbox reboots and reinstalls with zero SSH and zero admin rights.
+  - Fallback: Official `checknetisolation loopbackexempt -a -n=<PFN>` via SSH (`DevToolsUser@<xbox-ip>`, password from `GET /ext/smb/developerfolder`), which resets on console reboot or package reinstall.
+  See [experiments/2026-12-31-package-manager-defaultaccount-audit.md](experiments/2026-12-31-package-manager-defaultaccount-audit.md) and [docs/xbox-web-portal-blueprint.md](xbox-web-portal-blueprint.md).

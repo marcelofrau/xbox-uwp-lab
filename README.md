@@ -99,9 +99,9 @@ flowchart LR
     vendored LZ4/zstd ZRAM v2 & IoRing benchmarks, and workspace skill
     [`.agents/skills/xbox-probe/SKILL.md`](.agents/skills/xbox-probe/SKILL.md)).
     Already proved a **[12 GB multi-threaded VEH + LZ4 ZRAM pager in ~3.9 GB RAM
-    with 2.09 GB/s IoRing NVMe](docs/memory-architecture.md)**, **[native
-    `PackageManager` standalone `.msix` installation without loopback or
-    SSH](docs/native-package-management.md)**, and the full **[`xb-vault-uwp`
+    with 2.09 GB/s IoRing NVMe](docs/memory-architecture.md)**, mapped the **[native
+    `PackageManager` `UserMgr2` vs `DefaultAccount` boundary & proven LAN Companion
+    Relay architecture](docs/native-package-management.md)**, and the full **[`xb-vault-uwp`
     On-Xbox Store & Web Portal plan](docs/xb-vault-uwp-plan.md)** on retail Xbox Series X.
   - **[MAME UWP](docs/targets/mame.md)** — `0.237` M0 bring-up (`1876 -> 8`
     errors left), restoring official UWP OSD forward to `0.289`
@@ -131,7 +131,7 @@ flowchart LR
 | Document | Purpose |
 | --- | --- |
 | [**docs/memory-architecture.md**](docs/memory-architecture.md) | **Retail Series X (`26100.9691`) RAM internals** — 5,120 MB GameOS Hyper-V partition proof, 1,024 MB `MapView` cap, GDDR6 vs NVMe bandwidth, and **proven 8–16 GB transparent VEH + ZRAM WorkRAM pager** |
-| [**docs/native-package-management.md**](docs/native-package-management.md) | **Standalone Xbox UWP App Store blueprint** — 11-way loopback/IPC matrix and proven native `PackageManager` (`rescap:packageManagement`) `.msix` install/uninstall with **zero loopback & zero SSH** |
+| [**docs/native-package-management.md**](docs/native-package-management.md) | **Xbox UWP `PackageManager`, `DefaultAccount` Trap & Companion Relay** — 11-way loopback/IPC matrix, `UserMgr2`-only install erratum, and proven zero-SSH LAN Companion Relay (`xb-homebrew-vault 3.0.0`) |
 | [**docs/xbox-web-portal-blueprint.md**](docs/xbox-web-portal-blueprint.md) | **On-Xbox Web Portal, Store & System Manager Blueprint** — live-verified native CPU/RAM/VRAM/IO/Net graphing APIs, `x-files-uwp` + `xb-homebrew-vault` + `xbox-probe` synthesis, sandbox boundaries & REST/WS spec |
 | [**docs/xb-vault-uwp-plan.md**](docs/xb-vault-uwp-plan.md) | **Draft Plan: `xb-vault-uwp` (On-Xbox `xb-homebrew-vault`)** — concrete M0→M6 roadmap referencing donor codebases (`xb-homebrew-vault`, `x-files-uwp`, `xbox-probe`, `uwp-xray-depot`, `xbox-game-vault`) with ~80% code reuse |
 | [**docs/dynarec-jit.md**](docs/dynarec-jit.md) | Retail Xbox W^X reality (`RX -> RW` fails!), Dual-View RW/RX section mapping, 256 MiB arena sizing, VR4300 + RSP emitter/TLB/SMC lessons |
@@ -149,7 +149,8 @@ flowchart LR
 | --- | --- |
 | [**docs/probe-harness.md**](docs/probe-harness.md) | **Live (`v0.1.0.9`)** — Xbox Dev Mode Probe Harness (`harness/`), HTTP `:8765`, TV HUD, Device Portal CLI, **FFI / Dual-View x64 / <1 s compiled DLL upload**, LZ4/zstd ZRAM v2 & IoRing bench, & `.agents/skills/xbox-probe` |
 | [**docs/device-portal-api.md**](docs/device-portal-api.md) | Live-mapped **Xbox Series X Device Portal (`:11443`) REST API** (104 routes, `DefaultUWPContentTypeToGame`, `/ext/screenshot`, `/api/registryeditor/*`) |
-| [**docs/experiments/2026-12-29-series-x-baseline.md**](docs/experiments/2026-12-29-series-x-baseline.md) | **Live Series X (`26100.9691`) baseline & Phase 2 log** — 5,120 MB kernel proof, 16 GB NVMe `file_map`, VEH pager, native `PackageManager`, 11-way loopback/IPC, FFI/x64/DLL upload |
+| [**docs/experiments/2026-12-31-package-manager-defaultaccount-audit.md**](docs/experiments/2026-12-31-package-manager-defaultaccount-audit.md) | **Retail Series X `PackageManager` `DefaultAccount` audit & Companion Relay proof** — full `AddPackage*`/`runFullTrust`/reboot matrix proving `UserMgr2`-only registration, plus live E2E proof of LAN Companion Relay `3.0.0` (XBVault UWP + X-Files) |
+| [**docs/experiments/2026-12-29-series-x-baseline.md**](docs/experiments/2026-12-29-series-x-baseline.md) | **Live Series X (`26100.9691`) baseline & Phase 2 log** — 5,120 MB kernel proof, 16 GB NVMe `file_map`, VEH pager, native `PackageManager` (+ 12-31 erratum), 11-way loopback/IPC, FFI/x64/DLL upload |
 | [**docs/experiments/2026-12-29-memx-exploration.md**](docs/experiments/2026-12-29-memx-exploration.md) | **Beyond 5 GB `memory-x` exploration** — VM census, dirty file views at commit ceiling, 64 KB placeholder alias dedup, Rtl XPRESS codecs, 2 GB/s unbuffered NVMe & IoRing caps |
 | [**docs/experiments/2026-12-29-bench-stress-codec-zram.md**](docs/experiments/2026-12-29-bench-stress-codec-zram.md) | **Sustained load, LZ4/zstd & 12 GB ZRAM v2 pager proof** — 6-core CPU scaling (`35.6 GB/s` RAM), IoRing `2.09 GB/s`, file-backed vs pagefile view quotas, **12 GB guest RAM in ~3.9 GB (4 threads, 0 errors)** |
 | [**docs/goals.md**](docs/goals.md) | Phase 1 completed milestones and Phase 2 objectives |
