@@ -1,4 +1,6 @@
 .baseline/
+.vs/
+**/.vs/
 out/
 certs/
 *.pfx
