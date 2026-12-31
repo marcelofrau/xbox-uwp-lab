@@ -374,16 +374,35 @@ std::string HandleSystemObservability() {
     using FnQueryInformationJobObject = BOOL(WINAPI*)(HANDLE, JOBOBJECTINFOCLASS, LPVOID, DWORD, LPDWORD);
     HMODULE kb = GetModuleHandleW(L"kernelbase.dll");
     HMODULE adv = GetModuleHandleW(L"advapi32.dll");
-    auto is_job_fn = reinterpret_cast<FnIsProcessInJob>(GetProcAddress(kb, "IsProcessInJob"));
-    auto query_job_fn = reinterpret_cast<FnQueryInformationJobObject>(GetProcAddress(kb, "QueryInformationJobObject"));
+    auto resolve = [](const wchar_t* module, const char* name) {
+        HMODULE h = GetModuleHandleW(module);
+        return h ? GetProcAddress(h, name) : nullptr;
+    };
+    FARPROC is_job_exports[] = {
+        resolve(L"kernelbase.dll", "IsProcessInJob"),
+        resolve(L"kernel32.dll", "IsProcessInJob"),
+        resolve(L"api-ms-win-core-job-l1-1-0.dll", "IsProcessInJob")
+    };
+    FARPROC query_job_exports[] = {
+        resolve(L"kernelbase.dll", "QueryInformationJobObject"),
+        resolve(L"kernel32.dll", "QueryInformationJobObject"),
+        resolve(L"api-ms-win-core-job-l2-1-0.dll", "QueryInformationJobObject"),
+        resolve(L"api-ms-win-core-job-l1-1-0.dll", "QueryInformationJobObject")
+    };
+    FARPROC nt_query_process = resolve(L"ntdll.dll", "NtQueryInformationProcess");
+    auto is_job_fn = reinterpret_cast<FnIsProcessInJob>(is_job_exports[0] ? is_job_exports[0] :
+                                                       is_job_exports[1] ? is_job_exports[1] : is_job_exports[2]);
+    auto query_job_fn = reinterpret_cast<FnQueryInformationJobObject>(query_job_exports[0] ? query_job_exports[0] :
+                                                                    query_job_exports[1] ? query_job_exports[1] :
+                                                                    query_job_exports[2] ? query_job_exports[2] : query_job_exports[3]);
     auto start_trace_fn = adv ? GetProcAddress(adv, "StartTraceW") : nullptr;
 
     BOOL in_job = FALSE;
     DWORD job_error = is_job_fn ? (is_job_fn(GetCurrentProcess(), nullptr, &in_job) ? 0 : GetLastError()) : ERROR_PROC_NOT_FOUND;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    DWORD limits_error = query_job_fn
-        ? (query_job_fn(nullptr, JobObjectExtendedLimitInformation, &limits, sizeof(limits), nullptr) ? 0 : GetLastError())
-        : ERROR_PROC_NOT_FOUND;
+    DWORD limits_error = query_job_fn ? ERROR_INVALID_HANDLE : ERROR_PROC_NOT_FOUND;
+    // QueryInformationJobObject requires a job handle. IsProcessInJob proves membership,
+    // not access to that handle; do not report zero-initialized limits as a measured policy.
 
     MEMORYSTATUSEX ms{};
     ms.dwLength = sizeof(ms);
@@ -393,8 +412,19 @@ std::string HandleSystemObservability() {
     std::ostringstream os;
     os << "{\"ok\":true,\"pid\":" << GetCurrentProcessId()
        << ",\"in_job\":" << (in_job ? "true" : "false")
+       << ",\"job_exports\":{\"is_process_in_job\":{"
+       << "\"kernelbase\":" << (is_job_exports[0] ? "true" : "false")
+       << ",\"kernel32\":" << (is_job_exports[1] ? "true" : "false")
+       << ",\"job_l1_1\":" << (is_job_exports[2] ? "true" : "false") << "}"
+       << ",\"query_information_job_object\":{\"kernelbase\":" << (query_job_exports[0] ? "true" : "false")
+       << ",\"kernel32\":" << (query_job_exports[1] ? "true" : "false")
+       << ",\"job_l2_1\":" << (query_job_exports[2] ? "true" : "false")
+       << ",\"job_l1_1\":" << (query_job_exports[3] ? "true" : "false") << "}"
+       << ",\"nt_query_information_process\":" << (nt_query_process ? "true" : "false") << "}"
        << ",\"is_process_in_job_error\":" << job_error
+       << ",\"job_handle_available\":false"
        << ",\"job_query_error\":" << limits_error
+       << ",\"job_limit_flags_measured\":false"
        << ",\"job_limit_flags\":" << limits.BasicLimitInformation.LimitFlags
        << ",\"job_process_memory_limit\":" << limits.ProcessMemoryLimit
        << ",\"job_job_memory_limit\":" << limits.JobMemoryLimit
