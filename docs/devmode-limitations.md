@@ -268,17 +268,85 @@ One of the highest-impact findings across **three** independent ports (`Ymir`,
     `GameInput` mouse returns `0x80004001 E_NOTIMPL`
     (`dosbox-pure-uwp/docs/mouse-xsupport/04-xbox-identity-and-mouse.md:1-352`).
     (Xbox's controller "mouse mode" is virtual cursor emulation, not USB mouse.)
-  - **Known Dev Mode workaround (Microsoft Edge identity spoof, Tiramisu-validated
-    on Series S):** Repackaging with `Identity Name="Microsoft.MicrosoftEdge"`
-    and `Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"`
+  - **Known Dev Mode workaround (Microsoft Edge identity):** Repackaging with
+    `Identity Name="Microsoft.MicrosoftEdge"` and
+    `Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"`
     (PFN suffix `8wekyb3d8bbwe`), signed with a self-signed cert whose subject
     round-trips in **exact RDN order** (OpenSSL drops `S=` and MSIX reverses
     RDNs — pass `/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Corporation`
     and verify unpacked manifest, else `0x8007000B`). Tradeoffs: breaks
-    in-place updates, isolates `LocalState`, collides with existing Edge PFN
-    (`0x80073CF3`). Suffixed names like `Microsoft.MicrosoftEdge.ScummVM` appear
-    to be rejected by the allowlist (`scummvm-uwp/docs/DISCOVERIES.md:1023-1066`).
-    Dev Mode only.
+    in-place updates, isolates `LocalState`, and may collide by PFN
+    (`0x80073CF3`). Dev Mode only. Earlier evidence suggesting every suffixed
+    name was rejected was not reproduced; the same publisher/cert with
+    `Microsoft.MicrosoftEdge.XboxProbe` also received physical mouse input in the
+    retail-console test below.
+- **Probe harness verification (2026-12-30, retail Xbox, tile launch):** The
+  normal package identity `XboxUwpLab.Probe_z6wkybe4bv71c` received zero events
+  after a physical mouse move/click/wheel test in `0.1.0.15`. The same executable
+  as `Microsoft.MicrosoftEdge_8wekyb3d8bbwe` (`0.1.0.17`) produced 129
+  `CoreWindow` events (117 moved, 6 pressed, 6 released) and 439
+  `MouseDevice::MouseMoved` events. A suffixed identity,
+  `Microsoft.MicrosoftEdge.XboxProbe_8wekyb3d8bbwe`, also produced 78 pointer
+  events and 232 `MouseDevice` events. This A/B result confirms a Microsoft Edge
+  **prefix** allowlist on the tested console, not an exact-name-only rule.
+  Probe `0.1.0.16+` exposes the counters live on the TV HUD and via
+  `python harness/mcp/xbox_probe_mcp.py input-mouse [--reset]`.
+  Edge identity did **not** exceed the existing Game-sized VM: under both normal
+  and Edge identities, `TrySetAppMemoryUsageLimit(8192)` remained false at
+  5120 MB; the Edge touched-commit sweep reached 4864 MB then failed at the next
+  256 MB step with `VirtualAllocFromApp` error 1455. A package-profile test is
+  currently **inconclusive** for App-vs-Game policy: builds without
+  `expandedResources` reported 5120 MB for both Edge and non-Edge identities on
+  this console, so no RAM effect is attributed to the Edge name from those runs.
+
+- **External research + probe diagnostics (2026-12-30):** Public Microsoft
+  documentation and UWP-on-Xbox field reports explain the earlier “App Mode
+  without `expandedResources` still got 5 GB” result: Dev Home's *Treat UWP apps
+  as games by default* and per-title App type override package classification.
+  Probe `0.1.0.19` now reports both
+  `MemoryManager::ExpectedAppMemoryUsageLimit` and `HasExpandedResources` so
+  future matrix runs cannot infer Game Mode from the numeric limit alone.
+  On the normal tile-launched probe, the live values were
+  `expected_limit_mb=5120` and `has_expanded_resources=true` (`0x00000000`).
+
+- **Public evidence for the next matrix (checked 2026-12-30):** Microsoft Learn
+  states that `hevcPlayback` gives foreground apps 3.25 GB rather than the normal
+  app budget, makes the app exclusive with games, and is not described as
+  additive to Game Mode (`learn.microsoft.com/.../hevc-xbox`). Microsoft Q&A and
+  Chuck Walbourn's UWP-on-Xbox guidance state that physical mouse input is
+  enabled only for selected UWP titles and is not generally self-enabled.
+  Walbourn also documents that Dev Home / *Treat UWP apps as games by default*
+  controls Game classification independently of `expandedResources`. These
+  are external hypotheses/constraints, while only the measurements elsewhere
+  in this section are retail-console evidence.
+
+- **Controlled resource-policy matrix (2026-12-30, Series X, tile launch):**
+  With `DefaultUWPContentTypeToGame=false` and newly installed package families,
+  normal App mode reported `limit_mb=1024`, `expected_limit_mb=1024`, and
+  `HasExpandedResources=false`; its WDDM shared-system figure was 832 MB.
+  An Edge-prefix identity with `hevcPlayback` in that same App classification
+  reported `limit_mb=3328`, `expected_limit_mb=3328`, `HasExpandedResources=false`,
+  and `extended_limit_mb=0`. A touched-commit sweep reached 3,072 MB allocated,
+  3,112.55 MB app usage, then failed on the next 256 MB block with error 1455.
+  That package still received 58 `CoreWindow` mouse events and 246
+  `MouseDevice::MouseMoved` events. Thus Edge identity and HEVC are independent
+  policies: Edge controls mouse delivery; `hevcPlayback` changes the App-mode
+  budget, while neither adds memory on top of Game mode. After the test,
+  `DefaultUWPContentTypeToGame` was restored to `true`, and the normal probe again
+  reported `limit_mb=5120`, `expected_limit_mb=5120`, and
+  `HasExpandedResources=true`.
+
+
+- **Edge identity A/B policy matrix (2026-12-30, Series X, tile launch):**
+  `Microsoft.MicrosoftEdge.XboxProbe` under the original Microsoft publisher
+  and the same identity under the lab's own `CN=XboxUwpLab Dev` publisher both
+  received physical mouse input; publisher identity is therefore not sufficient
+  to explain the allowlist. The lab-publisher variant produced 131 `CoreWindow`
+  mouse events (82 moved, 20 pressed, 20 released, 9 wheel) and 536
+  `MouseDevice::MouseMoved` events. A normal-identity control remained at zero.
+  Outside mouse delivery, the same loopback cases, PackageManager access,
+  D3D12 caps, W^X/placeholder behavior, and 5120 MB limit were observed for Edge
+  and normal identities.
 
 ---
 

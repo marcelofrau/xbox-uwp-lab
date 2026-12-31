@@ -9,6 +9,9 @@
 #include <dxgi1_6.h>
 #include <fileapifromapp.h>
 #include <memoryapi.h>
+#include <processthreadsapi.h>
+#include <jobapi.h>
+#include <jobapi2.h>
 #include <wrl/client.h>
 
 #include <cstring>
@@ -52,6 +55,7 @@ void TouchSehedThunk(void* p) {
 
 std::string HandleMemoryInfo() {
     auto uwp = UwpGetMemoryStats();
+    auto extended = UwpGetExtendedMemoryStats();
     SYSTEM_INFO si{};
     GetNativeSystemInfo(&si);
 
@@ -82,7 +86,18 @@ std::string HandleMemoryInfo() {
        << ",\"usage_mb\":" << ToMb(uwp.usage_bytes)
        << ",\"limit_bytes\":" << uwp.limit_bytes
        << ",\"limit_mb\":" << ToMb(uwp.limit_bytes)
+       << ",\"expected_limit_mb\":" << ToMb(uwp.expected_limit_bytes)
+       << ",\"has_expanded_resources\":" << (uwp.has_expanded_resources ? "true" : "false")
+       << ",\"has_expanded_resources_hr\":\"" << HexU32(static_cast<uint32_t>(uwp.has_expanded_resources_hr)) << "\""
        << ",\"level\":" << uwp.usage_level << "}"
+       << ",\"extended_memory\":{\"available\":" << (extended.available ? "true" : "false")
+       << ",\"activation_hr\":\"" << HexU32(static_cast<uint32_t>(extended.activation_hr)) << "\""
+       << ",\"query_hr\":\"" << HexU32(static_cast<uint32_t>(extended.query_hr)) << "\""
+       << ",\"get_hr\":\"" << HexU32(static_cast<uint32_t>(extended.get_hr)) << "\""
+       << ",\"app_usage_mb\":" << ToMb(extended.app_usage_bytes)
+       << ",\"app_limit_mb\":" << ToMb(extended.app_limit_bytes)
+       << ",\"extended_usage_mb\":" << ToMb(extended.extended_usage_bytes)
+       << ",\"extended_limit_mb\":" << ToMb(extended.extended_limit_bytes) << "}"
        << ",\"system_info\":{\"page_size\":" << si.dwPageSize
        << ",\"alloc_granularity\":" << si.dwAllocationGranularity
        << ",\"min_app_addr\":\"" << HexU64(reinterpret_cast<uintptr_t>(si.lpMinimumApplicationAddress)) << "\""
@@ -122,6 +137,275 @@ std::string HandleMemoryLimit(const std::string& body) {
        << ",\"after_limit_mb\":" << ToMb(after)
        << ",\"current_usage_mb\":" << ToMb(stats.usage_bytes)
        << ",\"level\":" << stats.usage_level << "}";
+    return os.str();
+}
+
+std::string HandleMemoryRecovery(const std::string& body) {
+    int64_t step_mb = JsonGetInt(body, "step_mb", 256);
+    int64_t max_mb = JsonGetInt(body, "max_mb", 6144);
+    int64_t release_mb = JsonGetInt(body, "release_mb", 512);
+    if (step_mb < 1) step_mb = 1;
+    if (step_mb > 512) step_mb = 512;
+    if (max_mb < step_mb) max_mb = step_mb;
+    if (max_mb > 32768) max_mb = 32768;
+    if (release_mb < step_mb) release_mb = step_mb;
+
+    const size_t step_bytes = static_cast<size_t>(step_mb) * 1024ULL * 1024ULL;
+    std::vector<void*> allocations;
+    uint64_t held_bytes = 0;
+    DWORD failure_error = 0;
+    double failure_at_us = 0.0;
+    auto baseline = UwpGetMemoryStats();
+    const double start_us = QpcNowUs();
+
+    for (int64_t requested = 0; requested < max_mb; requested += step_mb) {
+        void* p = VirtualAllocFromApp(nullptr, step_bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!p) {
+            failure_error = GetLastError();
+            failure_at_us = QpcNowUs();
+            break;
+        }
+        TouchRegion(p, step_bytes, 4096);
+        allocations.push_back(p);
+        held_bytes += step_bytes;
+    }
+
+    auto at_failure = UwpGetMemoryStats();
+    const uint64_t release_bytes_target = static_cast<uint64_t>(release_mb) * 1024ULL * 1024ULL;
+    uint64_t released_bytes = 0;
+    DWORD release_error = 0;
+    while (!allocations.empty() && released_bytes < release_bytes_target) {
+        void* p = allocations.back();
+        if (!VirtualFree(p, 0, MEM_RELEASE)) {
+            release_error = GetLastError();
+            break;
+        }
+        allocations.pop_back();
+        held_bytes -= step_bytes;
+        released_bytes += step_bytes;
+    }
+
+    auto after_release = UwpGetMemoryStats();
+    const double retry_start_us = QpcNowUs();
+    void* retry = VirtualAllocFromApp(nullptr, static_cast<size_t>(release_bytes_target),
+                                     MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    const double retry_end_us = QpcNowUs();
+    DWORD retry_error = retry ? 0 : GetLastError();
+    bool retry_touched = false;
+    uint32_t touch_exception = 0;
+    if (retry) {
+        TouchCtx tc{retry, static_cast<size_t>(release_bytes_target), 4096};
+        retry_touched = RunSehed(TouchSehedThunk, &tc, &touch_exception);
+    }
+    auto after_retry = UwpGetMemoryStats();
+    if (retry) VirtualFree(retry, 0, MEM_RELEASE);
+    for (auto it = allocations.rbegin(); it != allocations.rend(); ++it) {
+        VirtualFree(*it, 0, MEM_RELEASE);
+    }
+    auto final = UwpGetMemoryStats();
+
+    std::ostringstream os;
+    os << "{\"ok\":true"
+       << ",\"step_bytes\":" << static_cast<uint64_t>(step_bytes)
+       << ",\"release_target_bytes\":" << release_bytes_target
+       << ",\"held_at_failure_bytes\":" << (held_bytes + released_bytes)
+       << ",\"failure_error\":" << failure_error
+       << ",\"failure_hr\":\"" << HexU32(failure_error == 0 ? 0 : HRESULT_FROM_WIN32(failure_error)) << "\""
+       << ",\"failure_elapsed_ms\":" << ((failure_at_us > 0 ? failure_at_us : QpcNowUs()) - start_us) / 1000.0
+       << ",\"released_bytes\":" << released_bytes
+       << ",\"release_error\":" << release_error
+       << ",\"retry_requested_bytes\":" << release_bytes_target
+       << ",\"retry_ok\":" << (retry ? "true" : "false")
+       << ",\"retry_error\":" << retry_error
+       << ",\"retry_hr\":\"" << HexU32(retry_error == 0 ? 0 : HRESULT_FROM_WIN32(retry_error)) << "\""
+       << ",\"retry_touched\":" << (retry_touched ? "true" : "false")
+       << ",\"touch_exception\":\"" << HexU32(touch_exception) << "\""
+       << ",\"retry_elapsed_ms\":" << (retry_end_us - retry_start_us) / 1000.0
+       << ",\"baseline\":{\"usage_bytes\":" << baseline.usage_bytes << ",\"limit_bytes\":" << baseline.limit_bytes << ",\"level\":" << baseline.usage_level << "}"
+       << ",\"at_failure\":{\"usage_bytes\":" << at_failure.usage_bytes << ",\"limit_bytes\":" << at_failure.limit_bytes << ",\"level\":" << at_failure.usage_level << "}"
+       << ",\"after_release\":{\"usage_bytes\":" << after_release.usage_bytes << ",\"limit_bytes\":" << after_release.limit_bytes << ",\"level\":" << after_release.usage_level << "}"
+       << ",\"after_retry\":{\"usage_bytes\":" << after_retry.usage_bytes << ",\"limit_bytes\":" << after_retry.limit_bytes << ",\"level\":" << after_retry.usage_level << "}"
+       << ",\"final\":{\"usage_bytes\":" << final.usage_bytes << ",\"limit_bytes\":" << final.limit_bytes << ",\"level\":" << final.usage_level << "}"
+       << ",\"limit_changed\":" << ((baseline.limit_bytes != final.limit_bytes) ? "true" : "false")
+       << "}";
+    return os.str();
+}
+
+std::string HandleMemoryAllocatorMatrix(const std::string& body) {
+    std::string allocator = JsonGetString(body, "allocator", "virtualalloc");
+    int64_t step_mb = JsonGetInt(body, "step_mb", 256);
+    int64_t max_mb = JsonGetInt(body, "max_mb", 6144);
+    if (step_mb < 1) step_mb = 1;
+    if (step_mb > 512) step_mb = 512;
+    if (max_mb < step_mb) max_mb = step_mb;
+    if (max_mb > 32768) max_mb = 32768;
+    const size_t step_bytes = static_cast<size_t>(step_mb) * 1024ULL * 1024ULL;
+
+    struct Allocation { void* ptr; bool heap; };
+    std::vector<Allocation> allocations;
+    uint64_t held_bytes = 0;
+    DWORD error = 0;
+    uint32_t exception = 0;
+    auto baseline = UwpGetMemoryStats();
+    HANDLE heap = allocator == "heapalloc" ? GetProcessHeap() : nullptr;
+
+    for (int64_t requested = 0; requested < max_mb; requested += step_mb) {
+        void* p = allocator == "heapalloc"
+            ? HeapAlloc(heap, HEAP_ZERO_MEMORY, step_bytes)
+            : VirtualAllocFromApp(nullptr, step_bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!p) { error = GetLastError(); break; }
+        allocations.push_back({p, allocator == "heapalloc"});
+        held_bytes += step_bytes;
+        TouchCtx tc{p, step_bytes, 4096};
+        if (!RunSehed(TouchSehedThunk, &tc, &exception)) {
+            error = exception;
+            break;
+        }
+    }
+
+    auto peak = UwpGetMemoryStats();
+    for (auto it = allocations.rbegin(); it != allocations.rend(); ++it) {
+        if (it->heap) HeapFree(heap, 0, it->ptr);
+        else VirtualFree(it->ptr, 0, MEM_RELEASE);
+    }
+    auto final = UwpGetMemoryStats();
+
+    std::ostringstream os;
+    os << "{\"ok\":true,\"allocator\":\"" << JsonEscape(allocator) << "\""
+       << ",\"heap_handle\":\"" << HexU64(reinterpret_cast<uintptr_t>(heap)) << "\""
+       << ",\"step_bytes\":" << static_cast<uint64_t>(step_bytes)
+       << ",\"held_bytes\":" << held_bytes
+       << ",\"error\":" << error
+       << ",\"hresult\":\"" << HexU32(error == 0 ? 0 : (error < 0x10000 ? HRESULT_FROM_WIN32(error) : error)) << "\""
+       << ",\"exception\":\"" << HexU32(exception) << "\""
+       << ",\"baseline\":{\"usage_bytes\":" << baseline.usage_bytes << ",\"limit_bytes\":" << baseline.limit_bytes << ",\"level\":" << baseline.usage_level << "}"
+       << ",\"peak\":{\"usage_bytes\":" << peak.usage_bytes << ",\"limit_bytes\":" << peak.limit_bytes << ",\"level\":" << peak.usage_level << "}"
+       << ",\"final\":{\"usage_bytes\":" << final.usage_bytes << ",\"limit_bytes\":" << final.limit_bytes << ",\"level\":" << final.usage_level << "}"
+       << ",\"unaccounted_bytes\":" << (held_bytes > peak.usage_bytes - baseline.usage_bytes ? held_bytes - (peak.usage_bytes - baseline.usage_bytes) : 0)
+       << "}";
+    return os.str();
+}
+
+std::string HandleDebuggerBoundary(const std::string& body) {
+    bool attach = JsonGetBool(body, "attach", true);
+    std::string child_arg = JsonGetString(body, "child_arg", "--probe-child");
+    auto paths = UwpGetPaths();
+    std::wstring executable = Utf8ToWide(paths.installed_location + "\\xbox-probe.exe");
+    std::wstring command = L"\"" + executable + L"\" " + Utf8ToWide(child_arg);
+    std::vector<wchar_t> command_buffer(command.begin(), command.end());
+    command_buffer.push_back(L'\0');
+
+    using FnCreateProcessFromAppW = BOOL(WINAPI*)(LPCWSTR, LPWSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES,
+                                                  BOOL, DWORD, LPVOID, LPCWSTR, LPSTARTUPINFOW, LPPROCESS_INFORMATION);
+    HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+    auto create_fn = reinterpret_cast<FnCreateProcessFromAppW>(GetProcAddress(kernelbase, "CreateProcessFromAppW"));
+    using FnWaitForDebugEvent = BOOL(WINAPI*)(LPDEBUG_EVENT, DWORD);
+    using FnContinueDebugEvent = BOOL(WINAPI*)(DWORD, DWORD, DWORD);
+    auto wait_debug_fn = reinterpret_cast<FnWaitForDebugEvent>(GetProcAddress(kernelbase, "WaitForDebugEvent"));
+    auto continue_debug_fn = reinterpret_cast<FnContinueDebugEvent>(GetProcAddress(kernelbase, "ContinueDebugEvent"));
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    DWORD creation_flags = DEBUG_ONLY_THIS_PROCESS | CREATE_SUSPENDED;
+    BOOL created = create_fn ? create_fn(executable.c_str(), command_buffer.data(), nullptr, nullptr,
+                                         FALSE, creation_flags, nullptr,
+                                         Utf8ToWide(paths.installed_location).c_str(), &si, &pi) : FALSE;
+    DWORD create_error = created ? 0 : (create_fn ? GetLastError() : ERROR_PROC_NOT_FOUND);
+    DWORD create_debug_event = 0;
+    DWORD resume_result = 0;
+    bool attach_attempted = false;
+    DWORD attach_error = 0;
+    bool debug_event_observed = false;
+    DWORD event_error = 0;
+    if (created) {
+        if (!attach) {
+            resume_result = ResumeThread(pi.hThread);
+        } else {
+            attach_attempted = true;
+            DEBUG_EVENT event{};
+            if (wait_debug_fn && continue_debug_fn && wait_debug_fn(&event, 250)) {
+                debug_event_observed = true;
+                create_debug_event = event.dwDebugEventCode;
+                continue_debug_fn(event.dwProcessId, event.dwThreadId, DBG_CONTINUE);
+            } else {
+                event_error = wait_debug_fn ? GetLastError() : ERROR_PROC_NOT_FOUND;
+            }
+            if (ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) attach_error = GetLastError();
+        }
+    }
+
+    DWORD child_exit = 0;
+    DWORD wait_result = 0;
+    if (created) {
+        Sleep(100);
+        GetExitCodeProcess(pi.hProcess, &child_exit);
+        wait_result = WaitForSingleObject(pi.hProcess, 500);
+        if (wait_result == WAIT_TIMEOUT) {
+            TerminateProcess(pi.hProcess, 0xC0000001);
+            WaitForSingleObject(pi.hProcess, 1000);
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    auto mem = UwpGetMemoryStats();
+
+    std::ostringstream os;
+    os << "{\"ok\":true,\"parent_pid\":" << GetCurrentProcessId()
+       << ",\"parent_debugger\":" << (IsDebuggerPresent() ? "true" : "false")
+       << ",\"creation_flags\":" << creation_flags
+       << ",\"created\":" << (created ? "true" : "false")
+       << ",\"create_error\":" << create_error
+       << ",\"create_hr\":\"" << HexU32(create_error ? HRESULT_FROM_WIN32(create_error) : 0) << "\""
+       << ",\"child_pid\":" << (created ? pi.dwProcessId : 0)
+       << ",\"attach_attempted\":" << (attach_attempted ? "true" : "false")
+       << ",\"attach_error\":" << attach_error
+       << ",\"debug_event_observed\":" << (debug_event_observed ? "true" : "false")
+       << ",\"debug_event_code\":" << create_debug_event
+       << ",\"debug_event_error\":" << event_error
+       << ",\"resume_result\":" << resume_result
+       << ",\"wait_result\":" << wait_result
+       << ",\"child_exit_code\":" << child_exit
+       << ",\"memory\":{\"usage_bytes\":" << mem.usage_bytes << ",\"limit_bytes\":" << mem.limit_bytes << "}}";
+    return os.str();
+}
+
+std::string HandleSystemObservability() {
+    using FnIsProcessInJob = BOOL(WINAPI*)(HANDLE, HANDLE, PBOOL);
+    using FnQueryInformationJobObject = BOOL(WINAPI*)(HANDLE, JOBOBJECTINFOCLASS, LPVOID, DWORD, LPDWORD);
+    HMODULE kb = GetModuleHandleW(L"kernelbase.dll");
+    HMODULE adv = GetModuleHandleW(L"advapi32.dll");
+    auto is_job_fn = reinterpret_cast<FnIsProcessInJob>(GetProcAddress(kb, "IsProcessInJob"));
+    auto query_job_fn = reinterpret_cast<FnQueryInformationJobObject>(GetProcAddress(kb, "QueryInformationJobObject"));
+    auto start_trace_fn = adv ? GetProcAddress(adv, "StartTraceW") : nullptr;
+
+    BOOL in_job = FALSE;
+    DWORD job_error = is_job_fn ? (is_job_fn(GetCurrentProcess(), nullptr, &in_job) ? 0 : GetLastError()) : ERROR_PROC_NOT_FOUND;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    DWORD limits_error = query_job_fn
+        ? (query_job_fn(nullptr, JobObjectExtendedLimitInformation, &limits, sizeof(limits), nullptr) ? 0 : GetLastError())
+        : ERROR_PROC_NOT_FOUND;
+
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    auto gms_fn = reinterpret_cast<BOOL(WINAPI*)(LPMEMORYSTATUSEX)>(GetProcAddress(kb, "GlobalMemoryStatusEx"));
+    DWORD gms_error = gms_fn ? (gms_fn(&ms) ? 0 : GetLastError()) : ERROR_PROC_NOT_FOUND;
+
+    std::ostringstream os;
+    os << "{\"ok\":true,\"pid\":" << GetCurrentProcessId()
+       << ",\"in_job\":" << (in_job ? "true" : "false")
+       << ",\"is_process_in_job_error\":" << job_error
+       << ",\"job_query_error\":" << limits_error
+       << ",\"job_limit_flags\":" << limits.BasicLimitInformation.LimitFlags
+       << ",\"job_process_memory_limit\":" << limits.ProcessMemoryLimit
+       << ",\"job_job_memory_limit\":" << limits.JobMemoryLimit
+       << ",\"job_peak_process_memory\":" << limits.PeakProcessMemoryUsed
+       << ",\"job_peak_job_memory\":" << limits.PeakJobMemoryUsed
+       << ",\"start_trace_export\":" << (start_trace_fn ? "true" : "false")
+       << ",\"global_memory_error\":" << gms_error
+       << ",\"global_memory\":{\"total_phys_bytes\":" << ms.ullTotalPhys
+       << ",\"avail_phys_bytes\":" << ms.ullAvailPhys
+       << ",\"total_pagefile_bytes\":" << ms.ullTotalPageFile
+       << ",\"avail_pagefile_bytes\":" << ms.ullAvailPageFile << "}}";
     return os.str();
 }
 
@@ -200,6 +484,10 @@ std::string HandleMemorySweep(const std::string& body) {
            << ",\"stop_reason\":\"" << JsonEscape(fail_stage) << "\""
            << ",\"last_error\":" << fail_error
            << ",\"seh_exception\":\"" << HexU32(seh_exc) << "\""
+           << ",\"before_usage_bytes\":" << before.usage_bytes
+           << ",\"peak_usage_bytes\":" << peak.usage_bytes
+           << ",\"after_usage_bytes\":" << after.usage_bytes
+           << ",\"limit_bytes\":" << peak.limit_bytes
            << ",\"before_usage_mb\":" << ToMb(before.usage_bytes)
            << ",\"peak_usage_mb\":" << ToMb(peak.usage_bytes)
            << ",\"after_usage_mb\":" << ToMb(after.usage_bytes)
@@ -259,6 +547,10 @@ std::string HandleMemorySweep(const std::string& body) {
            << ",\"stop_reason\":\"" << JsonEscape(fail_stage) << "\""
            << ",\"last_error\":" << fail_error
            << ",\"seh_exception\":\"" << HexU32(seh_exc) << "\""
+           << ",\"before_usage_bytes\":" << before.usage_bytes
+           << ",\"peak_usage_bytes\":" << peak.usage_bytes
+           << ",\"after_usage_bytes\":" << after.usage_bytes
+           << ",\"limit_bytes\":" << peak.limit_bytes
            << ",\"before_usage_mb\":" << ToMb(before.usage_bytes)
            << ",\"peak_usage_mb\":" << ToMb(peak.usage_bytes)
            << ",\"after_usage_mb\":" << ToMb(after.usage_bytes)
@@ -353,6 +645,10 @@ std::string HandleMemorySweep(const std::string& body) {
            << ",\"stop_reason\":\"" << JsonEscape(fail_stage) << "\""
            << ",\"last_error\":" << fail_error
            << ",\"seh_exception\":\"" << HexU32(seh_exc) << "\""
+           << ",\"before_usage_bytes\":" << before.usage_bytes
+           << ",\"peak_usage_bytes\":" << peak.usage_bytes
+           << ",\"after_usage_bytes\":" << after.usage_bytes
+           << ",\"limit_bytes\":" << peak.limit_bytes
            << ",\"before_usage_mb\":" << ToMb(before.usage_bytes)
            << ",\"peak_usage_mb\":" << ToMb(peak.usage_bytes)
            << ",\"after_usage_mb\":" << ToMb(after.usage_bytes)

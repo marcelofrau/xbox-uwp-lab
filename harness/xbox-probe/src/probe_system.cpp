@@ -43,6 +43,36 @@ std::string ReadCpuVendor() {
 
 } // namespace
 
+std::string HandleMouseInfo(const std::string& body) {
+    if (JsonGetBool(body, "reset", false)) UwpResetMouseStats();
+    auto paths = UwpGetPaths();
+    auto mouse = UwpGetMouseStats();
+
+    std::ostringstream os;
+    os << "{\"ok\":true"
+       << ",\"package_family_name\":\"" << JsonEscape(paths.package_family_name) << "\""
+       << ",\"package_version\":\"" << JsonEscape(paths.package_version) << "\""
+       << ",\"received_mouse_input\":" << ((mouse.core_mouse_events > 0 || mouse.mouse_device_events > 0) ? "true" : "false")
+       << ",\"core_window\":{"
+       << "\"pointer_events\":" << mouse.core_pointer_events
+       << ",\"mouse_events\":" << mouse.core_mouse_events
+       << ",\"touch_events\":" << mouse.core_touch_events
+       << ",\"pen_events\":" << mouse.core_pen_events
+       << ",\"move_events\":" << mouse.core_move_events
+       << ",\"pressed_events\":" << mouse.core_pressed_events
+       << ",\"released_events\":" << mouse.core_released_events
+       << ",\"wheel_events\":" << mouse.core_wheel_events
+       << ",\"last_wheel_delta\":" << mouse.last_wheel_delta << "}"
+       << ",\"mouse_device\":{"
+       << "\"move_events\":" << mouse.mouse_device_events
+       << ",\"last_delta_x\":" << mouse.last_mouse_delta_x
+       << ",\"last_delta_y\":" << mouse.last_mouse_delta_y << "}"
+       << ",\"last_event_age_ms\":" << mouse.last_event_age_ms
+       << ",\"note\":\"Counters begin at app activation; POST reset=true to start a fresh observation window.\"}"
+    ;
+    return os.str();
+}
+
 std::string HandleSystemInfo() {
     auto meta = UwpGetSystemMeta();
     auto paths = UwpGetPaths();

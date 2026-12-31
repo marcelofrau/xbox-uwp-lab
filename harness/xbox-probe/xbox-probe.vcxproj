@@ -98,6 +98,20 @@
     <ClCompile Include="src\probe_exec.cpp" />
     <AppxManifest Include="$(IntDir)Package.appxmanifest" />
     <Image Include="Assets\*.png"><DeploymentContent>true</DeploymentContent></Image>
+    <None Include="..\..\out\xbox-probe-helper\Release\xbox-probe-helper.exe">
+      <Link>xbox-probe-helper.exe</Link>
+      <DeploymentContent>true</DeploymentContent>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\..\out\xbox-probe-background\Release\XboxProbeBackground.dll">
+      <Link>XboxProbeBackground.dll</Link>
+      <DeploymentContent>true</DeploymentContent>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <Reference Include="..\..\out\xbox-probe-background\Release\XboxProbeBackground.winmd">
+      <Link>XboxProbeBackground.winmd</Link>
+      <Implementation>XboxProbeBackground.dll</Implementation>
+    </Reference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

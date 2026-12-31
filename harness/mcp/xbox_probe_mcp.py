@@ -111,6 +111,7 @@ def _wdp_request(
     need_csrf: bool = False,
     raw_bytes: bool = False,
     timeout: float = 15.0,
+    body: dict[str, Any] | None = None,
 ) -> tuple[int, Any]:
     ctx = ssl._create_unverified_context()
     hdrs: dict[str, str] = {}
@@ -127,11 +128,14 @@ def _wdp_request(
                 hdrs["X-CSRF-Token"] = m.group(1)
                 hdrs["Cookie"] = f"CSRF-Token={m.group(1)}"
 
+    request_data = json.dumps(body).encode("utf-8") if body is not None else (b"" if method in ("POST", "PUT") else None)
+    if body is not None:
+        hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(
         f"https://{host}:{wdp_port}{path}",
         method=method,
         headers=hdrs,
-        data=(b"" if method in ("POST", "PUT") else None),
+        data=request_data,
     )
     try:
         with urllib.request.urlopen(req, context=ctx, timeout=timeout) as r:
@@ -180,13 +184,15 @@ def wdp_action(cmd: str, host: str, wdp_port: int, args: dict[str, Any]) -> dict
         return {"http_status": st, "data": d}
 
     if cmd in ("wdp-launch", "wdp-stop"):
-        needle = (args.get("pfn") or "XboxUwpLab.Probe").lower()
+        requested_pfn = args.get("pfn") or "XboxUwpLab.Probe"
+        package_needle = requested_pfn.split("!", 1)[0]
+        needle = package_needle.lower()
         st, d = _wdp_request(host, wdp_port, "GET", "/api/app/packagemanager/packages")
         if st != 200 or not isinstance(d, dict):
             return {"http_status": st, "data": d}
         matches = [
             p for p in d.get("InstalledPackages", [])
-            if needle in (p.get("PackageFamilyName", "") + p.get("PackageFullName", "") + p.get("Name", "")).lower()
+            if needle in (p.get("PackageFamilyName", "") + p.get("PackageFullName", "") + p.get("PackageRelativeId", "") + p.get("Name", "")).lower()
         ]
         matches.sort(
             key=lambda p: (
@@ -202,15 +208,22 @@ def wdp_action(cmd: str, host: str, wdp_port: int, args: dict[str, Any]) -> dict
             return {"http_status": 404, "error": f"No installed package matched '{needle}'"}
         pfn_b64 = base64.b64encode(pkg["PackageFullName"].encode()).decode()
         if cmd == "wdp-launch":
-            aumid_b64 = base64.b64encode(pkg["PackageRelativeId"].encode()).decode()
+            requested = args.get("pfn") or pkg["PackageRelativeId"]
+            aumid = requested if "!" in requested else pkg["PackageRelativeId"]
+            aumid_b64 = base64.b64encode(aumid.encode()).decode()
             q = urllib.parse.urlencode({"appid": aumid_b64, "package": pfn_b64})
             st2, d2 = _wdp_request(host, wdp_port, "POST", f"/api/taskmanager/app?{q}", need_csrf=True)
-            return {"http_status": st2, "data": {"launched": pkg["PackageRelativeId"], "response": d2}}
+            return {"http_status": st2, "data": {"launched": aumid, "response": d2}}
         q = urllib.parse.urlencode({"package": pfn_b64})
         st2, d2 = _wdp_request(host, wdp_port, "DELETE", f"/api/taskmanager/app?{q}", need_csrf=True)
         return {"http_status": st2, "data": {"stopped": pkg["PackageFullName"], "response": d2}}
 
     if cmd == "wdp-settings":
+        if args.get("set_name"):
+            name = urllib.parse.quote(args["set_name"], safe="")
+            st, d = _wdp_request(host, wdp_port, "PUT", f"/ext/settings/{name}",
+                                  need_csrf=True, body={"Value": str(args.get("set_value", ""))})
+            return {"http_status": st, "data": d}
         st, d = _wdp_request(host, wdp_port, "GET", "/ext/settings")
         if isinstance(d, dict) and "Settings" in d:
             # Redact account email addresses before returning.
@@ -269,9 +282,17 @@ def wdp_action(cmd: str, host: str, wdp_port: int, args: dict[str, Any]) -> dict
 TOOLS = [
     {"name": "xbox_health", "description": "Check xbox-probe liveness, version, RAM usage/limit, debugger flag, and LAN IPs.", "inputSchema": {"type": "object", "properties": {"host": {"type": "string"}, "port": {"type": "integer"}}}},
     {"name": "xbox_system", "description": "Query OS version, GamingDeviceModelInformation, Zen 2 CPUID features, HDMI modes, and UWP storage paths.", "inputSchema": {"type": "object", "properties": {"host": {"type": "string"}, "port": {"type": "integer"}}}},
+    {"name": "xbox_input_mouse", "description": "Report physical mouse/pen/touch pointer counters from CoreWindow and MouseDevice for the active Xbox package identity. reset starts a fresh observation window.", "inputSchema": {"type": "object", "properties": {"reset": {"type": "boolean", "default": False}, "host": {"type": "string"}, "port": {"type": "integer"}}}},
+    {"name": "xbox_lifecycle", "description": "Snapshot AppMemoryUsageLimitChanging and foreground/background lifecycle counters with monotonic timestamps.", "inputSchema": {"type": "object", "properties": {"reset": {"type": "boolean", "default": False}, "host": {"type": "string"}, "port": {"type": "integer"}}}},
     {"name": "xbox_memory_info", "description": "Query MemoryManager usage/limit, GlobalMemoryStatusEx, SystemInfo, and large-page minimum.", "inputSchema": {"type": "object", "properties": {"host": {"type": "string"}, "port": {"type": "integer"}}}},
     {"name": "xbox_memory_limit", "description": "Call MemoryManager::TrySetAppMemoryUsageLimit(request_mb) on Xbox and report before/after ceilings.", "inputSchema": {"type": "object", "properties": {"request_mb": {"type": "integer", "default": 8192}, "host": {"type": "string"}, "port": {"type": "integer"}}, "required": ["request_mb"]}},
     {"name": "xbox_memory_sweep", "description": "Sweep allocations up to max_mb in step_mb increments across reserve, commit_untouched, commit_touched, pagefile_map, or disk-backed file_map.", "inputSchema": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["reserve", "commit_untouched", "commit_touched", "pagefile_map", "file_map"]}, "step_mb": {"type": "integer", "default": 64}, "max_mb": {"type": "integer", "default": 6144}, "rolling_view": {"type": "boolean", "default": False}, "path": {"type": "string"}, "host": {"type": "string"}, "port": {"type": "integer"}}, "required": ["mode"]}},
+    {"name": "xbox_memory_recovery", "description": "Drive private commit to failure, release 512 MiB, retry the exact released amount, and report exact AppMemoryUsage/limit transitions.", "inputSchema": {"type": "object", "properties": {"step_mb": {"type": "integer", "default": 256}, "max_mb": {"type": "integer", "default": 6144}, "release_mb": {"type": "integer", "default": 512}, "host": {"type": "string"}, "port": {"type": "integer"}}}},
+    {"name": "xbox_memory_allocator_matrix", "description": "Compare native allocator enforcement and exact AppMemoryUsage accounting for VirtualAllocFromApp versus HeapAlloc.", "inputSchema": {"type": "object", "properties": {"allocator": {"type": "string", "enum": ["virtualalloc", "heapalloc"], "default": "virtualalloc"}, "step_mb": {"type": "integer", "default": 256}, "max_mb": {"type": "integer", "default": 6144}, "host": {"type": "string"}, "port": {"type": "integer"}}}},
+    {"name": "xbox_debugger_boundary", "description": "Attempt package-owned process creation with DEBUG_ONLY_THIS_PROCESS and report exact API/debug-event/termination outcomes.", "inputSchema": {"type": "object", "properties": {"attach": {"type": "boolean", "default": True}, "child_arg": {"type": "string", "default": "--probe-child"}, "host": {"type": "string"}, "port": {"type": "integer"}}}},
+    {"name": "xbox_helper_launch", "description": "Invoke the FullTrustProcessLauncher ABI for the current package and report activation, launch, and async completion HRESULTs.", "inputSchema": {"type": "object", "properties": {"group_id": {"type": "string", "default": "XboxProbeHelper"}, "host": {"type": "string"}, "port": {"type": "integer"}}}},
+    {"name": "xbox_oop_background", "description": "Register and trigger the package-owned out-of-process ApplicationTrigger background task for T3 quota measurement.", "inputSchema": {"type": "object", "properties": {"host": {"type": "string"}, "port": {"type": "integer"}}}},
+    {"name": "xbox_system_observability", "description": "Query process job membership/limits, memory counters, and ETW API export availability without modifying platform state.", "inputSchema": {"type": "object", "properties": {"host": {"type": "string"}, "port": {"type": "integer"}}}},
     {"name": "xbox_memory_apis", "description": "Probe VirtualAlloc2FromApp placeholder aliasing, MEM_LARGE_PAGES, Offer/Reclaim/DiscardVirtualMemory, and W^X RW->RX / RX->RW / Dual-View.", "inputSchema": {"type": "object", "properties": {"host": {"type": "string"}, "port": {"type": "integer"}}}},
     {"name": "xbox_network_adapters", "description": "Enumerate WinRT hostnames and GetAdaptersAddresses IPv4/IPv6 interfaces inside Xbox AppContainer.", "inputSchema": {"type": "object", "properties": {"host": {"type": "string"}, "port": {"type": "integer"}}}},
     {"name": "xbox_network_loopback", "description": "Run the 9-11 way loopback & local IPC matrix (Winsock2 TCP/UDP 127.0.0.1/::1/LAN IP, AF_UNIX, local Named Pipe, WinRT StreamSocket).", "inputSchema": {"type": "object", "properties": {"host": {"type": "string"}, "port": {"type": "integer"}}}},
@@ -292,6 +313,14 @@ def dispatch_tool(name: str, args: dict[str, Any], default_host: str, default_po
         return call_xbox(host, port, "GET", "/api/health")
     if name == "xbox_system":
         return call_xbox(host, port, "GET", "/api/system")
+    if name == "xbox_input_mouse":
+        if args.get("reset"):
+            return call_xbox(host, port, "POST", "/api/probe/input/mouse", {"reset": True})
+        return call_xbox(host, port, "GET", "/api/probe/input/mouse")
+    if name == "xbox_lifecycle":
+        if args.get("reset"):
+            return call_xbox(host, port, "POST", "/api/probe/lifecycle", {"reset": True})
+        return call_xbox(host, port, "GET", "/api/probe/lifecycle")
     if name == "xbox_memory_info":
         return call_xbox(host, port, "GET", "/api/probe/memory/info")
     if name == "xbox_memory_limit":
@@ -306,6 +335,21 @@ def dispatch_tool(name: str, args: dict[str, Any], default_host: str, default_po
         if args.get("path"):
             payload["path"] = args["path"]
         return call_xbox(host, port, "POST", "/api/probe/memory/sweep", payload, timeout=180.0)
+    if name == "xbox_memory_recovery":
+        body = {k: int(v) for k, v in args.items() if k in ("step_mb", "max_mb", "release_mb") and v is not None}
+        return call_xbox(host, port, "POST", "/api/probe/memory/recovery", body, timeout=180.0)
+    if name == "xbox_memory_allocator_matrix":
+        body = {k: v for k, v in args.items() if k in ("allocator", "step_mb", "max_mb") and v is not None}
+        return call_xbox(host, port, "POST", "/api/probe/memory/allocator-matrix", body, timeout=180.0)
+    if name == "xbox_debugger_boundary":
+        body = {k: v for k, v in args.items() if k in ("attach", "child_arg") and v is not None}
+        return call_xbox(host, port, "POST", "/api/probe/debugger-boundary", body, timeout=30.0)
+    if name == "xbox_helper_launch":
+        return call_xbox(host, port, "POST", "/api/probe/helper/launch", {"group_id": args.get("group_id", "XboxProbeHelper")}, timeout=30.0)
+    if name == "xbox_oop_background":
+        return call_xbox(host, port, "POST", "/api/probe/oop-background", {}, timeout=30.0)
+    if name == "xbox_system_observability":
+        return call_xbox(host, port, "GET", "/api/probe/system-observability")
     if name == "xbox_memory_apis":
         return call_xbox(host, port, "POST", "/api/probe/memory/apis", {})
     if name == "xbox_memory_combined":
@@ -462,12 +506,27 @@ def main() -> int:
     # Probe (:8765) subcommands
     sub.add_parser("health")
     sub.add_parser("system")
+    mouse = sub.add_parser("input-mouse")
+    mouse.add_argument("--reset", action="store_true")
+    lifecycle = sub.add_parser("lifecycle")
+    lifecycle.add_argument("--reset", action="store_true")
     sub.add_parser("memory-info")
     ml = sub.add_parser("memory-limit"); ml.add_argument("--mb", type=int, default=8192)
     ms = sub.add_parser("memory-sweep")
     ms.add_argument("--mode", required=True, choices=["reserve", "commit_untouched", "commit_touched", "pagefile_map", "file_map"])
     ms.add_argument("--step", type=int, default=64); ms.add_argument("--max", type=int, default=6144)
     ms.add_argument("--rolling-view", action="store_true"); ms.add_argument("--path", default="")
+    mr = sub.add_parser("memory-recovery")
+    mr.add_argument("--step", type=int, default=256); mr.add_argument("--max", type=int, default=6144)
+    mr.add_argument("--release", type=int, default=512)
+    ma = sub.add_parser("memory-allocator-matrix")
+    ma.add_argument("--allocator", choices=["virtualalloc", "heapalloc"], default="virtualalloc")
+    ma.add_argument("--step", type=int, default=256); ma.add_argument("--max", type=int, default=6144)
+    db = sub.add_parser("debugger-boundary")
+    db.add_argument("--no-attach", action="store_true"); db.add_argument("--child-arg", default="--probe-child")
+    hl = sub.add_parser("helper-launch"); hl.add_argument("--group-id", default="XboxProbeHelper")
+    sub.add_parser("oop-background")
+    sub.add_parser("system-observability")
     sub.add_parser("memory-apis")
     mc = sub.add_parser("memory-combined")
     mc.add_argument("--private-mb", type=int, default=4608)
@@ -545,7 +604,9 @@ def main() -> int:
     sub.add_parser("wdp-running")
     wl = sub.add_parser("wdp-launch"); wl.add_argument("--pfn", default="XboxUwpLab.Probe")
     ws = sub.add_parser("wdp-stop"); ws.add_argument("--pfn", default="XboxUwpLab.Probe")
-    sub.add_parser("wdp-settings")
+    wset = sub.add_parser("wdp-settings")
+    wset.add_argument("--set-name", default="")
+    wset.add_argument("--set-value", default="")
     wsc = sub.add_parser("wdp-screenshot"); wsc.add_argument("--out", default="out/xbox-screenshot.png")
     sub.add_parser("wdp-dumps")
     wd = sub.add_parser("wdp-devices"); wd.add_argument("--filter", default="")
@@ -569,9 +630,17 @@ def main() -> int:
     mapping = {
         "health": ("xbox_health", {}),
         "system": ("xbox_system", {}),
+        "input-mouse": ("xbox_input_mouse", {"reset": getattr(args, "reset", False)}),
+        "lifecycle": ("xbox_lifecycle", {"reset": getattr(args, "reset", False)}),
         "memory-info": ("xbox_memory_info", {}),
         "memory-limit": ("xbox_memory_limit", {"request_mb": getattr(args, "mb", 8192)}),
         "memory-sweep": ("xbox_memory_sweep", {"mode": getattr(args, "mode", "commit_touched"), "step_mb": getattr(args, "step", 64), "max_mb": getattr(args, "max", 6144), "rolling_view": getattr(args, "rolling_view", False), "path": getattr(args, "path", "")}),
+        "memory-recovery": ("xbox_memory_recovery", {"step_mb": getattr(args, "step", 256), "max_mb": getattr(args, "max", 6144), "release_mb": getattr(args, "release", 512)}),
+        "memory-allocator-matrix": ("xbox_memory_allocator_matrix", {"allocator": getattr(args, "allocator", "virtualalloc"), "step_mb": getattr(args, "step", 256), "max_mb": getattr(args, "max", 6144)}),
+        "debugger-boundary": ("xbox_debugger_boundary", {"attach": not getattr(args, "no_attach", False), "child_arg": getattr(args, "child_arg", "--probe-child")}),
+        "helper-launch": ("xbox_helper_launch", {"group_id": getattr(args, "group_id", "XboxProbeHelper")}),
+        "oop-background": ("xbox_oop_background", {}),
+        "system-observability": ("xbox_system_observability", {}),
         "memory-apis": ("xbox_memory_apis", {}),
         "memory-combined": ("xbox_memory_combined", {
             "private_mb": getattr(args, "private_mb", 4608),

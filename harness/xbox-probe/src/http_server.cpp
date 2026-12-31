@@ -62,6 +62,9 @@ std::string BuildHealthJson(uint16_t port) {
        << ",\"usage_mb\":" << (mem.usage_bytes / (1024.0 * 1024.0))
        << ",\"limit_bytes\":" << mem.limit_bytes
        << ",\"limit_mb\":" << (mem.limit_bytes / (1024.0 * 1024.0))
+       << ",\"expected_limit_mb\":" << (mem.expected_limit_bytes / (1024.0 * 1024.0))
+       << ",\"has_expanded_resources\":" << (mem.has_expanded_resources ? "true" : "false")
+       << ",\"has_expanded_resources_hr\":\"" << HexU32(static_cast<uint32_t>(mem.has_expanded_resources_hr)) << "\""
        << ",\"level\":" << mem.usage_level << "}"
        << ",\"ips\":[";
     bool first = true;
@@ -234,6 +237,14 @@ void HttpProbeServer::HandleClient(uintptr_t client_sock) {
             ctx->response = BuildHealthJson(ctx->port);
         } else if (ctx->path == "/api/system") {
             ctx->response = HandleSystemInfo();
+        } else if (ctx->path == "/api/probe/lifecycle") {
+            ctx->response = UwpGetLifecycleJson(ctx->body);
+        } else if (ctx->path == "/api/probe/helper/launch") {
+            ctx->response = UwpLaunchHelperProbe(ctx->body);
+        } else if (ctx->path == "/api/probe/oop-background") {
+            ctx->response = UwpRunOopBackgroundProbe(ctx->body);
+        } else if (ctx->path == "/api/probe/input/mouse") {
+            ctx->response = HandleMouseInfo(ctx->body);
         } else if (ctx->path == "/api/logs") {
             uint64_t since = 0;
             size_t sp = ctx->query.find("since=");
@@ -245,6 +256,14 @@ void HttpProbeServer::HandleClient(uintptr_t client_sock) {
             ctx->response = HandleMemoryLimit(ctx->body);
         } else if (ctx->path == "/api/probe/memory/sweep") {
             ctx->response = HandleMemorySweep(ctx->body);
+        } else if (ctx->path == "/api/probe/memory/recovery") {
+            ctx->response = HandleMemoryRecovery(ctx->body);
+        } else if (ctx->path == "/api/probe/memory/allocator-matrix") {
+            ctx->response = HandleMemoryAllocatorMatrix(ctx->body);
+        } else if (ctx->path == "/api/probe/debugger-boundary") {
+            ctx->response = HandleDebuggerBoundary(ctx->body);
+        } else if (ctx->path == "/api/probe/system-observability") {
+            ctx->response = HandleSystemObservability();
         } else if (ctx->path == "/api/probe/memory/apis") {
             ctx->response = HandleMemoryApis();
         } else if (ctx->path == "/api/probe/memory/combined") {

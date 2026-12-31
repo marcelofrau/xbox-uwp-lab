@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-         IgnorableNamespaces="uap rescap">
-  <Identity Name="XboxUwpLab.Probe" Publisher="CN=XboxUwpLab Dev" Version="@XBPROBE_PACKAGE_VERSION@" />
+         IgnorableNamespaces="uap desktop rescap">
+  <Identity Name="@XBPROBE_IDENTITY_NAME@" Publisher="@XBPROBE_PUBLISHER@" Version="@XBPROBE_PACKAGE_VERSION@" />
   <Properties>
     <DisplayName>Xbox UWP Probe</DisplayName>
     <PublisherDisplayName>xbox-uwp-lab</PublisherDisplayName>
@@ -28,8 +29,37 @@
         <uap:LockScreen Notification="badge" BadgeLogo="Assets\LockScreenLogo.png" />
         <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#091520" />
       </uap:VisualElements>
+      <Extensions>
+        <desktop:Extension Category="windows.fullTrustProcess" Executable="xbox-probe-helper.exe">
+          <desktop:FullTrustProcess>
+            <desktop:ParameterGroup GroupId="XboxProbeHelper" Parameters="hold=256" />
+          </desktop:FullTrustProcess>
+        </desktop:Extension>
+        <Extension Category="windows.backgroundTasks" EntryPoint="XboxProbeBackground.MemoryTask">
+          <BackgroundTasks>
+            <Task Type="systemEvent" />
+          </BackgroundTasks>
+        </Extension>
+      </Extensions>
+    </Application>
+    <Application Id="Helper" Executable="$targetnametoken$.exe" EntryPoint="XboxProbe.App">
+      <uap:VisualElements DisplayName="Xbox UWP Probe Helper" Description="Memory helper process for T3"
+                          Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png"
+                          BackgroundColor="#091520">
+        <uap:DefaultTile Square71x71Logo="Assets\Square71x71Logo.png" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#091520" />
+      </uap:VisualElements>
     </Application>
   </Applications>
+  <Extensions>
+    <Extension Category="windows.activatableClass.inProcessServer">
+      <InProcessServer>
+        <Path>XboxProbeBackground.dll</Path>
+        <ActivatableClass ActivatableClassId="XboxProbeBackground.MemoryTask" ThreadingModel="both" />
+      </InProcessServer>
+    </Extension>
+  </Extensions>
   <Capabilities>
     <Capability Name="internetClient" />
     <Capability Name="internetClientServer" />
@@ -37,7 +67,8 @@
     <uap:Capability Name="removableStorage" />
     <rescap:Capability Name="runFullTrust" />
     <rescap:Capability Name="broadFileSystemAccess" />
-    <rescap:Capability Name="expandedResources" />
+    @XBPROBE_EXPANDED_RESOURCES@
+    @XBPROBE_HEVC_PLAYBACK@
     <rescap:Capability Name="codeGeneration" />
     <rescap:Capability Name="packageManagement" />
   </Capabilities>

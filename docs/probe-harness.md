@@ -141,7 +141,7 @@ Mutating/probe `POST` endpoints require header `X-Probe-Control: 1`.
 | `/api/health` | `GET` | Liveness, build version, uptime, `MemoryManager` usage/limit, debugger flag, detected LAN IPs. |
 | `/api/system` | `GET` | `GamingDeviceModelInformation`, `AnalyticsInfo`, Zen 2 `CPUID`, core count, HDMI modes, `LocalFolder`/`TempFolder`. |
 | `/api/logs` | `GET` | Structured in-memory ring log (`?since=<seq>`). |
-| `/api/probe/memory/info` | `GET` | `MemoryManager`, `GlobalMemoryStatusEx`, `GetSystemInfo`, large-page minimum. |
+| `/api/probe/memory/info` | `GET` | `MemoryManager`, `ExpectedAppMemoryUsageLimit`, `HasExpandedResources`, HEVC extended-memory fields, `GlobalMemoryStatusEx`, `GetSystemInfo`, and large-page minimum. |
 | `/api/probe/memory/limit` | `POST` | `TrySetAppMemoryUsageLimit` (`{"request_mb": 8192}`). |
 | `/api/probe/memory/sweep` | `POST` | Allocation sweep across `reserve`, `commit_untouched`, `commit_touched`, `pagefile_map`, and `file_map` (with `rolling_view` and custom `path`). |
 | `/api/probe/memory/apis` | `POST` | `VirtualAlloc2FromApp` placeholder aliasing, `MEM_LARGE_PAGES`, `Offer`/`Reclaim`/`DiscardVirtualMemory`, W^X `RX->RW` & Dual-View RW/RX. |
@@ -229,6 +229,15 @@ Copy `.env.template` to `.env` (gitignored) and set `XBOX_IP`, `XBOX_PORT`
 ```powershell
 # 1. Build x64 Release + auto-increment build_number.txt + dumpbin import audit
 pwsh -NoProfile -File harness/scripts/build.ps1
+
+# Optional resource-policy profiles (manifest/capability A/B matrix)
+pwsh -NoProfile -File harness/scripts/build.ps1 -Profile Game
+pwsh -NoProfile -File harness/scripts/build.ps1 -Profile App
+pwsh -NoProfile -File harness/scripts/build.ps1 -Profile GameHevc
+pwsh -NoProfile -File harness/scripts/build.ps1 -Profile AppHevc
+
+# Inspect the console-wide default before interpreting App/Game results
+python harness/mcp/xbox_probe_mcp.py wdp-settings
 
 # 2. Deploy, install & launch newest version on Xbox via Device Portal (:11443)
 pwsh -NoProfile -File harness/scripts/deploy-xbox.ps1

@@ -9,6 +9,9 @@ namespace xbprobe {
 struct UwpMemoryStats {
     uint64_t usage_bytes = 0;
     uint64_t limit_bytes = 0;
+    uint64_t expected_limit_bytes = 0;
+    bool has_expanded_resources = false;
+    int has_expanded_resources_hr = 0;
     int usage_level = 0; // 0=Low, 1=Medium, 2=High, 3=OverLimit
 };
 
@@ -40,6 +43,33 @@ struct UwpSystemMeta {
     std::string os_version_decoded;
     std::vector<UwpDisplayMode> hdmi_modes;
     bool hdmi_available = false;
+};
+
+struct UwpExtendedMemoryStats {
+    bool available = false;
+    int32_t activation_hr = 0;
+    int32_t query_hr = 0;
+    int32_t get_hr = 0;
+    uint64_t app_usage_bytes = 0;
+    uint64_t app_limit_bytes = 0;
+    uint64_t extended_usage_bytes = 0;
+    uint64_t extended_limit_bytes = 0;
+};
+
+struct UwpMouseStats {
+    uint64_t core_pointer_events = 0;
+    uint64_t core_mouse_events = 0;
+    uint64_t core_touch_events = 0;
+    uint64_t core_pen_events = 0;
+    uint64_t core_move_events = 0;
+    uint64_t core_pressed_events = 0;
+    uint64_t core_released_events = 0;
+    uint64_t core_wheel_events = 0;
+    uint64_t mouse_device_events = 0;
+    int32_t last_mouse_delta_x = 0;
+    int32_t last_mouse_delta_y = 0;
+    int32_t last_wheel_delta = 0;
+    double last_event_age_ms = -1.0;
 };
 
 struct WinRtSocketResult {
@@ -83,9 +113,15 @@ struct PackageDeployResult {
 
 // Implemented in main.cpp (/ZW) and called from standard C++17 probe modules.
 UwpMemoryStats UwpGetMemoryStats();
+UwpExtendedMemoryStats UwpGetExtendedMemoryStats();
 bool UwpTrySetMemoryLimit(uint64_t requested_bytes, uint64_t* before_bytes, uint64_t* after_bytes);
+std::string UwpGetLifecycleJson(const std::string& body);
+std::string UwpLaunchHelperProbe(const std::string& body);
+std::string UwpRunOopBackgroundProbe(const std::string& body);
 UwpPaths UwpGetPaths();
 UwpSystemMeta UwpGetSystemMeta();
+UwpMouseStats UwpGetMouseStats();
+void UwpResetMouseStats();
 std::vector<UwpHostEntry> UwpGetHostNames();
 WinRtSocketResult UwpTestWinRtStreamSocket(const std::string& connect_host);
 PackageManagerProbeResult UwpProbePackageManager();

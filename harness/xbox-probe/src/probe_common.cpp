@@ -246,16 +246,33 @@ std::string GetLogsJson(uint64_t since_seq) {
     return os.str();
 }
 
-std::vector<std::string> GetRecentLogLines(size_t max_lines) {
+uint64_t GetLatestLogSequence() {
+    return g_log_seq.load();
+}
+
+size_t GetLogLineCount() {
+    std::lock_guard<std::mutex> lock(g_log_mu);
+    return g_logs.size();
+}
+
+std::vector<std::string> GetLogLines(size_t start, size_t max_lines) {
     std::lock_guard<std::mutex> lock(g_log_mu);
     std::vector<std::string> out;
-    size_t start = (g_logs.size() > max_lines) ? (g_logs.size() - max_lines) : 0;
-    out.reserve(g_logs.size() - start);
-    for (size_t i = start; i < g_logs.size(); ++i) {
-        const auto& e = g_logs[i];
+    if (start >= g_logs.size() || max_lines == 0) return out;
+
+    const size_t count = (std::min)(max_lines, g_logs.size() - start);
+    out.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& e = g_logs[start + i];
         out.push_back("[" + std::to_string(e.t_ms) + "ms][" + e.level + "][" + e.tag + "] " + e.msg);
     }
     return out;
+}
+
+std::vector<std::string> GetRecentLogLines(size_t max_lines) {
+    const size_t count = GetLogLineCount();
+    const size_t start = (count > max_lines) ? (count - max_lines) : 0;
+    return GetLogLines(start, max_lines);
 }
 
 uint64_t GetUptimeMs() { return GetTickCount64() - g_start_ms; }

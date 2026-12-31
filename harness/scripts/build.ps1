@@ -6,6 +6,13 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
+    [ValidateSet('Default', 'Game', 'App', 'GameHevc', 'AppHevc')][string]$Profile = 'Default',
+    [string]$IdentityName = 'XboxUwpLab.Probe',
+    [string]$Publisher = 'CN=XboxUwpLab Dev',
+    [string]$CertificateSubject = '',
+    [string]$CertificateStem = 'xbox-probe',
+    [switch]$HevcPlayback,
+    [switch]$WithoutExpandedResources,
     [switch]$NoBump,
     [switch]$SkipPackage
 )
@@ -13,13 +20,21 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+switch ($Profile) {
+    'Game' { $WithoutExpandedResources = $false; $HevcPlayback = $false }
+    'App' { $WithoutExpandedResources = $true; $HevcPlayback = $false }
+    'GameHevc' { $WithoutExpandedResources = $false; $HevcPlayback = $true }
+    'AppHevc' { $WithoutExpandedResources = $true; $HevcPlayback = $true }
+}
+
 $labRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $projDir = Join-Path $labRoot 'harness\xbox-probe'
 $projFile = Join-Path $projDir 'xbox-probe.vcxproj'
 $assetsDir = Join-Path $projDir 'Assets'
 $certsDir = Join-Path $labRoot 'certs'
-$pfxPath = Join-Path $certsDir 'xbox-probe.pfx'
-$cerPath = Join-Path $certsDir 'xbox-probe.cer'
+if (-not $CertificateSubject) { $CertificateSubject = $Publisher }
+$pfxPath = Join-Path $certsDir "$CertificateStem.pfx"
+$cerPath = Join-Path $certsDir "$CertificateStem.cer"
 $buildNumFile = Join-Path $projDir 'build_number.txt'
 $outObjDir = Join-Path $labRoot "out\xbox-probe\obj\$Configuration"
 
@@ -61,7 +76,7 @@ if ($needAssets.Count -gt 0) {
 # 2. Ensure gitignored self-signed dev certificate matches manifest Publisher.
 New-Item -ItemType Directory -Path $certsDir -Force | Out-Null
 if (-not (Test-Path $pfxPath)) {
-    $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=XboxUwpLab Dev' `
+    $cert = New-SelfSignedCertificate -Type Custom -Subject $CertificateSubject `
         -KeyUsage DigitalSignature -FriendlyName 'XboxUwpLab Probe Dev' `
         -CertStoreLocation 'Cert:\CurrentUser\My' `
         -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
@@ -96,8 +111,25 @@ try {
 
     New-Item -ItemType Directory -Path $outObjDir -Force | Out-Null
     $manifestIn = Get-Content -Raw (Join-Path $projDir 'Package.appxmanifest.in')
-    $manifestOut = $manifestIn.Replace('@XBPROBE_PACKAGE_VERSION@', $version)
+    $manifestOut = $manifestIn.
+        Replace('@XBPROBE_PACKAGE_VERSION@', $version).
+        Replace('@XBPROBE_IDENTITY_NAME@', $IdentityName).
+        Replace('@XBPROBE_PUBLISHER@', $Publisher).
+        Replace('@XBPROBE_EXPANDED_RESOURCES@', $(if ($WithoutExpandedResources) { '' } else { '<rescap:Capability Name="expandedResources" />' })).
+        Replace('@XBPROBE_HEVC_PLAYBACK@', $(if ($HevcPlayback) { '<rescap:Capability Name="hevcPlayback" />' } else { '' }))
     Set-Content -LiteralPath (Join-Path $outObjDir 'Package.appxmanifest') -Value $manifestOut -Encoding utf8NoBOM
+
+    # Build the package-owned out-of-process WinRT background task before packaging it.
+    $backgroundProject = Join-Path $labRoot 'harness\xbox-probe-background\xbox-probe-background.vcxproj'
+    & $msbuild $backgroundProject '/t:Build' "/p:Configuration=$Configuration" '/p:Platform=x64' '/m' '/nologo' '/verbosity:minimal'
+    $backgroundExitCode = $LASTEXITCODE
+    if ($backgroundExitCode -ne 0) { throw "Background task MSBuild failed with exit code $backgroundExitCode" }
+
+    # Build the package-owned full-trust helper before packaging it as deployment content.
+    $helperProject = Join-Path $projDir 'helper\xbox-probe-helper.vcxproj'
+    & $msbuild $helperProject '/t:Build' "/p:Configuration=$Configuration" '/p:Platform=x64' '/m' '/nologo' '/verbosity:minimal'
+    $helperExitCode = $LASTEXITCODE
+    if ($helperExitCode -ne 0) { throw "Helper MSBuild failed with exit code $helperExitCode" }
 
     # Clear VisualStudioVersion if mismatched across VS2022/VS2026 shells.
     $savedVsVer = $env:VisualStudioVersion
